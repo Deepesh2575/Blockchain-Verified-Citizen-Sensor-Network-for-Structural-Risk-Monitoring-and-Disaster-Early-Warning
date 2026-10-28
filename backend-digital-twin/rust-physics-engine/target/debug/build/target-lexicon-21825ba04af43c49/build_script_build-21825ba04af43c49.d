@@ -1,0 +1,8 @@
+C:\programming files of my\sih 2026 project\backend-digital-twin\rust-physics-engine\target\debug\build\target-lexicon-21825ba04af43c49\build_script_build-21825ba04af43c49.d: C:\Users\DEEPESH\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\target-lexicon-0.12.16\build.rs C:\Users\DEEPESH\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\target-lexicon-0.12.16\src/data_model.rs C:\Users\DEEPESH\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\target-lexicon-0.12.16\src/triple.rs C:\Users\DEEPESH\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\target-lexicon-0.12.16\src/targets.rs
+
+C:\programming files of my\sih 2026 project\backend-digital-twin\rust-physics-engine\target\debug\build\target-lexicon-21825ba04af43c49\build_script_build-21825ba04af43c49.exe: C:\Users\DEEPESH\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\target-lexicon-0.12.16\build.rs C:\Users\DEEPESH\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\target-lexicon-0.12.16\src/data_model.rs C:\Users\DEEPESH\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\target-lexicon-0.12.16\src/triple.rs C:\Users\DEEPESH\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\target-lexicon-0.12.16\src/targets.rs
+
+C:\Users\DEEPESH\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\target-lexicon-0.12.16\build.rs:
+C:\Users\DEEPESH\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\target-lexicon-0.12.16\src/data_model.rs:
+C:\Users\DEEPESH\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\target-lexicon-0.12.16\src/triple.rs:
+C:\Users\DEEPESH\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\target-lexicon-0.12.16\src/targets.rs:

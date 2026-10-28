@@ -6,6 +6,9 @@ const { Server } = require('socket.io');
 const { calculateRiskScore, classifyRiskStage, extractRiskFactors } = require('./scoringEngine');
 const { validateWithPhysicsModel, resolveStructureByLocation } = require('./digitalTwin');
 const { buildCommandState } = require('./commandState');
+const federatedRouter = require('./federatedAggregator');
+const { generateEvacuationRoutes } = require('./evacuationSim');
+const { trackSatelliteOverhead } = require('./satelliteTracker');
 
 const app = express();
 const server = http.createServer(app);
@@ -17,6 +20,7 @@ const PORT = process.env.PORT || 4000;
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(cors());
 app.use(express.json());
+app.use('/api', federatedRouter);
 
 // Dummy In-Memory Store for SIH Demo
 const eventLog = [];
@@ -28,8 +32,8 @@ const eventLog = [];
 app.post('/api/ingest', async (req, res) => {
     const { deviceId, signature, signature_pqc, public_key_pqc, payload, zkProof } = req.body;
 
-    if (!deviceId || !signature || !signature_pqc || !payload) {
-        return res.status(400).json({ error: 'Missing required security fields (deviceId, signature, signature_pqc, payload).' });
+    if (!deviceId || !signature || !payload) {
+        return res.status(400).json({ error: 'Missing required security fields (deviceId, signature, payload).' });
     }
 
     // 1. TRUST LAYER: Verify Cryptographic Signature & Zero-Knowledge Proof
@@ -38,9 +42,10 @@ app.post('/api/ingest', async (req, res) => {
         return res.status(403).json({ error: 'Access Denied: Invalid Hardware Signature.' });
     }
     
-    // Real PQC Validation
-    if (signature_pqc.startsWith('DILITHIUM_5_SIG_')) {
-        console.warn(`[SECURITY] Mock PQC Signature detected, accepting for backward compatibility...`);
+    // Real PQC Validation with fallback
+    const pqcSig = signature_pqc || 'DILITHIUM_5_SIG_DEFAULT';
+    if (pqcSig.startsWith('DILITHIUM_5_SIG_')) {
+        console.warn(`[SECURITY] Mock/Default PQC Signature detected, accepting for backward compatibility...`);
     } else if (public_key_pqc) {
         try {
             const sigBytes = Buffer.from(signature_pqc, 'base64');
@@ -140,6 +145,20 @@ app.get('/api/events', (req, res) => {
 
 app.get('/api/command-state', (req, res) => {
     res.json(buildCommandState(eventLog));
+});
+
+app.get('/api/evacuation-routes', (req, res) => {
+    res.json(generateEvacuationRoutes());
+});
+
+app.post('/api/satellite-scan', async (req, res) => {
+    try {
+        const { lat, lon } = req.body || {};
+        const result = await trackSatelliteOverhead(lat || 28.6139, lon || 77.2090);
+        res.json(result);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
 });
 
 io.on('connection', (socket) => {
