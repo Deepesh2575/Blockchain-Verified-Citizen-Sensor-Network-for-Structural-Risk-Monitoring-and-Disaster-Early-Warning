@@ -8,10 +8,10 @@ android/wearable/build/
 android/build/
 android/local.properties
 my-app/.next/
-my-app/public/cesium/
 ml-training/venv/
 ml-training/venv_win/
 ml-training/__pycache__/
 android/gradle/wrapper/gradle-*.zip
 blockchain/artifacts/
 blockchain/cache/
+node_modules/
