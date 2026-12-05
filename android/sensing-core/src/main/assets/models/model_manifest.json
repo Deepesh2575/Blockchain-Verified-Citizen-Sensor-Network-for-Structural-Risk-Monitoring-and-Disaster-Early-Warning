@@ -3,29 +3,27 @@
     {
       "id": "tiny",
       "file": "models/vibration_anomaly_tiny_int8.tflite",
-      "version": "1.0.0",
+      "version": "2.0.0",
       "input_features": 12,
+      "feature_transform": "signed_log1p",
       "quantization": "int8",
-      "size_kb": 15
+      "size_bytes": 5616,
+      "size_kb": 5.48,
+      "sha256": "bdadfbef5b11c720a50e871be339a0c0ae4f574cd730c329c34e256cca7a2c5f",
+      "recommended_threshold": 0.58
     },
     {
       "id": "small",
       "file": "models/vibration_anomaly_small_int8.tflite",
-      "version": "1.0.0",
+      "version": "2.0.0",
       "input_features": 32,
       "window_samples": 256,
+      "feature_transform": "signed_log1p",
       "quantization": "int8",
-      "size_kb": 180
-    },
-    {
-      "id": "medium",
-      "file": "models/vibration_anomaly_medium_fp16.tflite",
-      "version": "1.0.0",
-      "input_features": 64,
-      "window_samples": 512,
-      "spectrogram_shape": [32, 16],
-      "quantization": "fp16",
-      "size_kb": 1200
+      "size_bytes": 13144,
+      "size_kb": 12.84,
+      "sha256": "6cb655f4c5a7d7edc009b8526e7aa44402a58286ff0b26fdf1aa0c2df87e6ee0",
+      "recommended_threshold": 0.5
     }
   ]
 }

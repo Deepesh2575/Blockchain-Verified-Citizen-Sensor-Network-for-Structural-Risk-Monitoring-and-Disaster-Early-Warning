@@ -1,0 +1,97 @@
+{
+  "seed": 42,
+  "attackerFractions": [
+    0,
+    0.1,
+    0.25,
+    0.4,
+    0.5
+  ],
+  "results": {
+    "coordinated_burst_same_cell": [
+      {
+        "maliciousFraction": 0.1,
+        "falseTriggerRate": 0,
+        "maxConfidence": 0.0754
+      },
+      {
+        "maliciousFraction": 0.25,
+        "falseTriggerRate": 0,
+        "maxConfidence": 0.0748
+      },
+      {
+        "maliciousFraction": 0.4,
+        "falseTriggerRate": 0,
+        "maxConfidence": 0.0831
+      }
+    ],
+    "gps_spoofing": [
+      {
+        "maliciousFraction": 0.1,
+        "falseTriggerRate": 0,
+        "maxConfidence": 0.0772
+      },
+      {
+        "maliciousFraction": 0.25,
+        "falseTriggerRate": 0,
+        "maxConfidence": 0.0717
+      },
+      {
+        "maliciousFraction": 0.4,
+        "falseTriggerRate": 0,
+        "maxConfidence": 0.081
+      }
+    ],
+    "unphysical_wave_burst": [
+      {
+        "maliciousFraction": 0.1,
+        "falseTriggerRate": 0,
+        "maxConfidence": 0.0264
+      },
+      {
+        "maliciousFraction": 0.25,
+        "falseTriggerRate": 0,
+        "maxConfidence": 0.0262
+      },
+      {
+        "maliciousFraction": 0.4,
+        "falseTriggerRate": 0,
+        "maxConfidence": 0.0292
+      }
+    ],
+    "replay_storm": [
+      {
+        "maliciousFraction": 0.1,
+        "falseTriggerRate": 0,
+        "maxConfidence": 0.0753
+      },
+      {
+        "maliciousFraction": 0.25,
+        "falseTriggerRate": 0,
+        "maxConfidence": 0.0719
+      },
+      {
+        "maliciousFraction": 0.4,
+        "falseTriggerRate": 0,
+        "maxConfidence": 0.0812
+      }
+    ],
+    "honest_earthquake": [
+      {
+        "maliciousFraction": 0.1,
+        "trueDetectionRate": 1,
+        "minConfidence": 0.9193
+      },
+      {
+        "maliciousFraction": 0.25,
+        "trueDetectionRate": 1,
+        "minConfidence": 0.9005
+      },
+      {
+        "maliciousFraction": 0.4,
+        "trueDetectionRate": 1,
+        "minConfidence": 0.8817
+      }
+    ]
+  }
+}

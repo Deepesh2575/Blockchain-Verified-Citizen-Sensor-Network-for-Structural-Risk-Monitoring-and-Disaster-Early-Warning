@@ -1,0 +1,68 @@
+{
+  "fedavg": [
+    {
+      "poison_fraction": 0.0,
+      "test_roc_auc": 0.8882
+    },
+    {
+      "poison_fraction": 0.1,
+      "test_roc_auc": 0.4952
+    },
+    {
+      "poison_fraction": 0.2,
+      "test_roc_auc": 0.1173
+    },
+    {
+      "poison_fraction": 0.3,
+      "test_roc_auc": 0.0942
+    },
+    {
+      "poison_fraction": 0.4,
+      "test_roc_auc": 0.095
+    }
+  ],
+  "trimmed_mean": [
+    {
+      "poison_fraction": 0.0,
+      "test_roc_auc": 0.8863
+    },
+    {
+      "poison_fraction": 0.1,
+      "test_roc_auc": 0.8871
+    },
+    {
+      "poison_fraction": 0.2,
+      "test_roc_auc": 0.8872
+    },
+    {
+      "poison_fraction": 0.3,
+      "test_roc_auc": 0.1025
+    },
+    {
+      "poison_fraction": 0.4,
+      "test_roc_auc": 0.0958
+    }
+  ],
+  "krum": [
+    {
+      "poison_fraction": 0.0,
+      "test_roc_auc": 0.8858
+    },
+    {
+      "poison_fraction": 0.1,
+      "test_roc_auc": 0.8858
+    },
+    {
+      "poison_fraction": 0.2,
+      "test_roc_auc": 0.8858
+    },
+    {
+      "poison_fraction": 0.3,
+      "test_roc_auc": 0.8858
+    },
+    {
+      "poison_fraction": 0.4,
+      "test_roc_auc": 0.8858
+    }
+  ]
+}

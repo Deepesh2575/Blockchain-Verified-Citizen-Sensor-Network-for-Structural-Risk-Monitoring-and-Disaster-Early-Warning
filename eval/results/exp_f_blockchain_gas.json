@@ -1,0 +1,46 @@
+{
+  "seed": 42,
+  "merkleAnchoring": [
+    {
+      "batchSize": 1,
+      "totalGasUsed": 147276,
+      "gasPerEvent": 147276,
+      "localEvmConfirmMs": 5.69,
+      "proofSiblings": 0,
+      "onChainVerified": true
+    },
+    {
+      "batchSize": 16,
+      "totalGasUsed": 147276,
+      "gasPerEvent": 9204.75,
+      "localEvmConfirmMs": 5.96,
+      "proofSiblings": 4,
+      "onChainVerified": true
+    },
+    {
+      "batchSize": 64,
+      "totalGasUsed": 147264,
+      "gasPerEvent": 2301,
+      "localEvmConfirmMs": 3.12,
+      "proofSiblings": 6,
+      "onChainVerified": true
+    },
+    {
+      "batchSize": 128,
+      "totalGasUsed": 147252,
+      "gasPerEvent": 1150.41,
+      "localEvmConfirmMs": 2.53,
+      "proofSiblings": 7,
+      "onChainVerified": true
+    }
+  ],
+  "parametricTrigger2of3": {
+    "gasUsed": 236166,
+    "localEvmConfirmMs": 3.06
+  },
+  "groth16": {
+    "constraints": 432,
+    "hostWasmProveMsMean": 470.37,
+    "onChainVerifyGasUsed": 281599
+  }
+}

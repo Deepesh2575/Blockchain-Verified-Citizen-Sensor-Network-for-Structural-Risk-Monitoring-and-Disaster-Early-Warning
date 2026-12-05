@@ -1,0 +1,55 @@
+{
+  "seed": 42,
+  "rustEngineActive": true,
+  "totalCases": 100,
+  "confusionMatrix": {
+    "tp": 34,
+    "tn": 50,
+    "fp": 0,
+    "fn": 16
+  },
+  "accuracy": 0.84,
+  "tpr": 0.68,
+  "fpr": 0,
+  "precision": 1,
+  "f1": 0.8095,
+  "meanLatencyMs": 34.218,
+  "perCategory": {
+    "natural_08hz_quake": {
+      "total": 20,
+      "correct": 20,
+      "meanCorr": 0.6113,
+      "accuracy": 1
+    },
+    "natural_bridge_modal_24hz": {
+      "total": 15,
+      "correct": 15,
+      "meanCorr": 0.99,
+      "accuracy": 1
+    },
+    "natural_damaged_bridge_19hz": {
+      "total": 15,
+      "correct": 15,
+      "meanCorr": 0.9735,
+      "accuracy": 1
+    },
+    "tamper_out_of_band_128hz": {
+      "total": 20,
+      "correct": 19,
+      "meanCorr": 0.2163,
+      "accuracy": 0.95
+    },
+    "tamper_narrowband_offmode_65hz": {
+      "total": 15,
+      "correct": 0,
+      "meanCorr": 0.7433,
+      "accuracy": 0
+    },
+    "tamper_cross_device_conflict": {
+      "total": 15,
+      "correct": 15,
+      "meanCorr": 0.176,
+      "accuracy": 1
+    }
+  }
+}

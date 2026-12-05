@@ -5,9 +5,17 @@ edition = "2021"
 
 [lib]
 name = "civil_twin_physics"
-crate-type = ["cdylib"]
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "twin_service"
+path = "src/bin/twin_service.rs"
+
+[features]
+default = []
+python = ["pyo3"]
 
 [dependencies]
-pyo3 = { version = "0.20.0", features = ["extension-module"] }
+pyo3 = { version = "0.20.0", features = ["extension-module"], optional = true }
 rustfft = "6.1.0"
 num-complex = "0.4.0"

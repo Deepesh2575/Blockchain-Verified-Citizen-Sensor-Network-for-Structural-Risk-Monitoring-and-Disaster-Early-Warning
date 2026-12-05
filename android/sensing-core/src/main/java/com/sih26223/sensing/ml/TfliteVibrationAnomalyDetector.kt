@@ -30,14 +30,11 @@ class TfliteVibrationAnomalyDetector(
 ) : AutoCloseable {
 
     private val interpreter: Interpreter
-    private val featureNormalizer: VibrationPreprocessor.RunningNormalizer =
-        VibrationPreprocessor.RunningNormalizer()
 
     init {
         val model = loadModelFile(context, config.assetPath)
         val options = Interpreter.Options().apply {
             setNumThreads(2)
-            // setUseNNAPI(true) // enable on supported devices after profiling
         }
         interpreter = Interpreter(model, options)
     }
@@ -109,11 +106,14 @@ class TfliteVibrationAnomalyDetector(
         }.sortedByDescending { it.contribution }
     }
 
+    private fun signedLog1p(v: Float): Float =
+        kotlin.math.sign(v) * kotlin.math.ln(1f + kotlin.math.abs(v))
+
     private fun buildFeatureBuffer(values: FloatArray, dim: Int): ByteBuffer {
         val buf = ByteBuffer.allocateDirect(dim * 4).order(ByteOrder.nativeOrder())
         for (i in 0 until dim) {
-            val v = if (i < values.size) featureNormalizer.normalize(values[i]) else 0f
-            buf.putFloat(v)
+            val raw = if (i < values.size) values[i] else 0f
+            buf.putFloat(signedLog1p(raw))
         }
         buf.rewind()
         return buf
@@ -122,7 +122,7 @@ class TfliteVibrationAnomalyDetector(
     private fun buildWindowBuffer(window: FloatArray, expectedLen: Int): ByteBuffer {
         val buf = ByteBuffer.allocateDirect(expectedLen * 4).order(ByteOrder.nativeOrder())
         for (i in 0 until expectedLen) {
-            buf.putFloat(window.getOrElse(i) { 0f })
+            buf.putFloat(signedLog1p(window.getOrElse(i) { 0f }))
         }
         buf.rewind()
         return buf

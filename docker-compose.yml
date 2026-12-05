@@ -1,0 +1,31 @@
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${PORT:-4000}:4000"
+    environment:
+      PORT: "4000"
+      CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:3000}"
+      READ_API_TOKEN: "${READ_API_TOKEN:?Set READ_API_TOKEN in environment or .env}"
+      PUBLIC_FEED_SALT: "${PUBLIC_FEED_SALT:-change-me-feed-salt}"
+      SQLITE_DB_PATH: "/app/data/gateway.db"
+      SIMULATION: "${SIMULATION:-false}"
+      BLOCKCHAIN_RPC_URL: "${BLOCKCHAIN_RPC_URL:-}"
+      MERKLE_ANCHOR_ADDRESS: "${MERKLE_ANCHOR_ADDRESS:-}"
+      PARAMETRIC_INSURANCE_ADDRESS: "${PARAMETRIC_INSURANCE_ADDRESS:-}"
+    volumes:
+      - gateway_data:/app/data
+
+  eval:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    profiles: ["eval"]
+    command: ["python3", "eval/run_all.py"]
+    volumes:
+      - ./eval:/workspace/eval
+
+volumes:
+  gateway_data:

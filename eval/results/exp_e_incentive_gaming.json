@@ -1,0 +1,122 @@
+{
+  "simulation": true,
+  "modelAssumptions": {
+    "costHonestDevice": 1.25,
+    "costSybilDevice": 2.5,
+    "maxCellPoolPerEventAtr": 4,
+    "maxRewardedPerDeviceEpoch": 4
+  },
+  "allAttacksUnprofitable": true,
+  "scenarios": [
+    {
+      "strategy": "honest_attested_contributor",
+      "attackersOrDevices": 1,
+      "grossRewardAtr": 9.0489,
+      "penaltyAtr": 0,
+      "costAtr": 1.25,
+      "netProfitAtr": 7.7989,
+      "profitableToAttack": false,
+      "verdict": "SUSTAINABLE_HONEST"
+    },
+    {
+      "strategy": "solo_fake_quake_spoofer",
+      "attackersOrDevices": 1,
+      "grossRewardAtr": 0,
+      "penaltyAtr": 0,
+      "costAtr": 2.5,
+      "netProfitAtr": -2.5,
+      "profitableToAttack": false,
+      "verdict": "UNPROFITABLE_BLOCKED"
+    },
+    {
+      "strategy": "high_frequency_uptime_spammer_marginal",
+      "attackersOrDevices": 1,
+      "grossRewardAtr": 37.2079,
+      "marginalPostCapAtr": 0.2722,
+      "costAtr": 2.5,
+      "netProfitAtr": -2.2278,
+      "profitableToAttack": false,
+      "verdict": "UNPROFITABLE_CAPPED"
+    },
+    {
+      "strategy": "collusion_ring_tamper_detected_k2",
+      "attackersOrDevices": 2,
+      "grossRewardAtr": 0,
+      "penaltyAtr": 30,
+      "costAtr": 5,
+      "netProfitAtr": -35,
+      "profitableToAttack": false,
+      "verdict": "SLASHED_LOSS"
+    },
+    {
+      "strategy": "collusion_ring_cell_pool_capped_k2",
+      "attackersOrDevices": 2,
+      "grossRewardAtr": 4,
+      "penaltyAtr": 0,
+      "costAtr": 5,
+      "netProfitAtr": -1,
+      "profitableToAttack": false,
+      "verdict": "UNPROFITABLE_CELL_CAPPED"
+    },
+    {
+      "strategy": "collusion_ring_tamper_detected_k5",
+      "attackersOrDevices": 5,
+      "grossRewardAtr": 0,
+      "penaltyAtr": 75,
+      "costAtr": 12.5,
+      "netProfitAtr": -87.5,
+      "profitableToAttack": false,
+      "verdict": "SLASHED_LOSS"
+    },
+    {
+      "strategy": "collusion_ring_cell_pool_capped_k5",
+      "attackersOrDevices": 5,
+      "grossRewardAtr": 4,
+      "penaltyAtr": 0,
+      "costAtr": 12.5,
+      "netProfitAtr": -8.5,
+      "profitableToAttack": false,
+      "verdict": "UNPROFITABLE_CELL_CAPPED"
+    },
+    {
+      "strategy": "collusion_ring_tamper_detected_k10",
+      "attackersOrDevices": 10,
+      "grossRewardAtr": 0,
+      "penaltyAtr": 150,
+      "costAtr": 25,
+      "netProfitAtr": -175,
+      "profitableToAttack": false,
+      "verdict": "SLASHED_LOSS"
+    },
+    {
+      "strategy": "collusion_ring_cell_pool_capped_k10",
+      "attackersOrDevices": 10,
+      "grossRewardAtr": 4,
+      "penaltyAtr": 0,
+      "costAtr": 25,
+      "netProfitAtr": -21,
+      "profitableToAttack": false,
+      "verdict": "UNPROFITABLE_CELL_CAPPED"
+    },
+    {
+      "strategy": "collusion_ring_tamper_detected_k20",
+      "attackersOrDevices": 20,
+      "grossRewardAtr": 0,
+      "penaltyAtr": 300,
+      "costAtr": 50,
+      "netProfitAtr": -350,
+      "profitableToAttack": false,
+      "verdict": "SLASHED_LOSS"
+    },
+    {
+      "strategy": "collusion_ring_cell_pool_capped_k20",
+      "attackersOrDevices": 20,
+      "grossRewardAtr": 4,
+      "penaltyAtr": 0,
+      "costAtr": 50,
+      "netProfitAtr": -46,
+      "profitableToAttack": false,
+      "verdict": "UNPROFITABLE_CELL_CAPPED"
+    }
+  ]
+}

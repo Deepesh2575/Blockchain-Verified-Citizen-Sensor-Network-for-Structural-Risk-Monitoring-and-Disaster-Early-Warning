@@ -161,7 +161,7 @@ export function syncCommandScene(
 
   state.sensors.forEach((sensor) => {
     if (cutoff && new Date(sensor.lastSeen).getTime() > cutoff) return;
-    const id = `sensor:${sensor.deviceId}`;
+    const id = `sensor:${sensor.sensorRef}`;
     visibleIds.add(id);
     const color = stageColor(Cesium, sensor.stage as RiskStage);
     let entity = viewer.entities.getById(id);

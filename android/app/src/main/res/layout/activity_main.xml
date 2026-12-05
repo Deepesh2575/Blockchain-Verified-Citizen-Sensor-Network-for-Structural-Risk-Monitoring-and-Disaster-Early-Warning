@@ -60,9 +60,9 @@
                 android:id="@+id/tvWalletBalance"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="1,248.75 SCT"
+                android:text="Pending Server"
                 android:textColor="@color/colorPrimary"
-                android:textSize="16sp"
+                android:textSize="14sp"
                 android:fontFamily="sans-serif-black" />
             <LinearLayout
                 android:layout_width="wrap_content"
@@ -161,11 +161,12 @@
                         android:textColor="@color/textSecondary"
                         android:textSize="10sp" />
                     <TextView
+                        android:id="@+id/tvNodeIdLabel"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="EN-7F3C-9A2B"
+                        android:text="EPOCH ALIAS"
                         android:textColor="@color/colorPrimary"
-                        android:textSize="14sp"
+                        android:textSize="12sp"
                         android:fontFamily="sans-serif-black" />
                 </LinearLayout>
             </LinearLayout>
@@ -363,7 +364,7 @@
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
-                <!-- Acoustic -->
+                <!-- STA/LTA Trigger Gate -->
                 <com.google.android.material.card.MaterialCardView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -381,7 +382,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Acoustic Spec"
+                            android:text="STA/LTA Gate"
                             android:textColor="@color/textPrimary"
                             android:textSize="10sp" />
                         <com.sih26223.app.view.WaveformView
@@ -392,20 +393,21 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Peak"
+                            android:text="Ratio"
                             android:textColor="@color/textSecondary"
                             android:textSize="8sp" />
                         <TextView
+                            android:id="@+id/tvStaLtaVal"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="3.12 kHz"
+                            android:text="0.00x"
                             android:textColor="@color/textPrimary"
                             android:textSize="12sp"
                             android:fontFamily="sans-serif-medium" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
 
-                <!-- FFT -->
+                <!-- Welch PSD FFT -->
                 <com.google.android.material.card.MaterialCardView
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
@@ -423,7 +425,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="FFT Analysis"
+                            android:text="Welch PSD"
                             android:textColor="@color/textPrimary"
                             android:textSize="10sp" />
                         <com.sih26223.app.view.WaveformView
@@ -438,9 +440,10 @@
                             android:textColor="@color/textSecondary"
                             android:textSize="8sp" />
                         <TextView
+                            android:id="@+id/tvDominantFreq"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="18.6 Hz"
+                            android:text="0.00 Hz"
                             android:textColor="@color/textPrimary"
                             android:textSize="12sp"
                             android:fontFamily="sans-serif-medium" />

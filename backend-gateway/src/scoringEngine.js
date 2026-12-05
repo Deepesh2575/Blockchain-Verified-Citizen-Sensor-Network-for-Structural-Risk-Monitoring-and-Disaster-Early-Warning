@@ -1,55 +1,61 @@
 /**
  * Multi-Stage Risk Scoring Engine
- * Implements: R = f(A, Q, T, S, P, C, H)
+ * Implements: R = f(A, Q, T, S, P, C) using strictly server-derived trust metadata
+ * and real spatial-temporal consensus (Sybil-capped, PoL-checked, P-wave consistent).
  */
-function calculateRiskScore(payload) {
-    // 1. Edge AI Score (A) - 0.0 to 1.0 (How confident is the ML model?)
-    const aiScore = payload.aiAnomalyScore || 0.5;
+function tierToQuality(hardwareTier) {
+    if (hardwareTier === 'T1') return 1.0;
+    if (hardwareTier === 'T2') return 0.85;
+    return 0.6;
+}
 
-    // 2. Sensor Quality (Q) - Hardware tier (T1=1.0, T2=0.8, T3=0.6)
-    const sensorQuality = payload.sensorTier === 'T1' ? 1.0 : (payload.sensorTier === 'T2' ? 0.8 : 0.6);
+function calculateRiskScore(payload, serverContext = {}) {
+    // 1. Edge AI Score (A) - 0.0 to 1.0
+    const aiScore = Number(payload.aiAnomalyScore ?? 0);
 
-    // 3. Device Trust (T) - Hardware attestation present?
-    const deviceTrust = payload.hasHardwareAttestation ? 1.0 : 0.5;
+    // 2. Sensor Quality (Q) - strictly from server-derived attestation tier
+    const sensorQuality = tierToQuality(serverContext.hardwareTier);
+
+    // 3. Device Trust (T) - strictly from server-verified hardware attestation
+    const deviceTrust = Number(serverContext.deviceTrust ?? 0);
 
     // Base reliability of this specific reading
     const localReliability = sensorQuality * deviceTrust;
-
-    // Initial Risk (AI Confidence scaled by hardware reliability)
     let risk = aiScore * localReliability;
 
-    // 4. Spatial Consistency (S)
-    // In a real system, we query TimescaleDB to see how many devices in a 50m radius also triggered.
-    const nearbyDetections = payload.mockNearbyDetections || 1;
-    let spatialMultiplier = 1.0;
-    
-    if (nearbyDetections >= 5) spatialMultiplier = 1.8;
-    else if (nearbyDetections >= 2) spatialMultiplier = 1.4;
-    else if (nearbyDetections === 1) spatialMultiplier = 1.0; // Changed from 0.5 to 1.0 so a single demo phone isn't penalized!
+    // 4. Spatial-Temporal Consensus (S) + P-Wave & Proof-of-Location checks
+    const consensus = serverContext.consensus;
+    if (consensus) {
+        const effN = Math.max(0, Number(consensus.effectiveSampleSize ?? 1));
+        const quorumMultiplier = 1.0 + 0.8 * (1 - Math.exp(-Math.max(0, effN - 1) / 2.5));
+        const pWaveFactor = Number(consensus.pWave?.pWaveFactor ?? 1.0);
+        const polPenalty = consensus.polStatus === 'CONTRADICTION' ? 0.25 : 1.0;
+        risk = risk * quorumMultiplier * pWaveFactor * polPenalty;
+    }
 
-    risk = risk * spatialMultiplier;
-
-    // Cap the risk score at 1.0
-    return Math.min(risk, 1.0);
+    return Math.min(Math.max(risk, 0), 1.0);
 }
 
 function classifyRiskStage(score) {
-    if (score >= 0.75) return "CRITICAL";
-    if (score >= 0.55) return "WARNING";
-    if (score >= 0.35) return "WATCH";
-    return "NORMAL";
+    if (score >= 0.75) return 'CRITICAL';
+    if (score >= 0.55) return 'WARNING';
+    if (score >= 0.35) return 'WATCH';
+    return 'NORMAL';
 }
 
-function extractRiskFactors(payload, twinCorrelation) {
-    const nearby = payload.mockNearbyDetections || payload.localDeviceCount || 1;
+function extractRiskFactors(payload, twinCorrelation, serverContext = {}) {
+    const consensus = serverContext.consensus;
+    const sFactor = consensus
+        ? Number((1 - Math.exp(-Math.max(0, consensus.effectiveSampleSize) / 2.5)).toFixed(3))
+        : 0.2;
     return {
-        A: Number(payload.aiAnomalyScore ?? 0.5),
-        Q: payload.sensorTier === "T1" ? 1 : payload.sensorTier === "T2" ? 0.8 : 0.6,
-        T: payload.hasHardwareAttestation ? 1 : 0.5,
-        S: Math.min(1, nearby / 5),
+        A: Number(payload.aiAnomalyScore ?? 0),
+        Q: tierToQuality(serverContext.hardwareTier),
+        T: Number(serverContext.deviceTrust ?? 0),
+        S: sFactor,
         P: Number(twinCorrelation ?? 0.5),
-        C: payload.signatureValid === false ? 0.2 : 1,
-        H: payload.biometricAuth === "Verified" ? 1 : 0.6,
+        C: serverContext.signatureVerified === true ? 1 : 0,
+        H: 0, // Fake cardiac biometric removed; reserved
     };
 }
 

@@ -40,8 +40,10 @@ export function eventsToCommandState(events: VerifiedEvent[]): CommandState {
     const score = Number(evt.finalRiskScore || 0);
     const lat = Number(evt.latitude ?? 28.6139);
     const lon = Number(evt.longitude ?? 77.209);
-    sensors.set(evt.deviceId, {
-      deviceId: evt.deviceId,
+    const ref = evt.sensorRef || evt.eventId;
+    sensors.set(ref, {
+      sensorRef: ref,
+      geohash: evt.geohash || null,
       lat,
       lon,
       alt: 18,
@@ -66,7 +68,7 @@ export function eventsToCommandState(events: VerifiedEvent[]): CommandState {
       stage: classifyStageFromScore(maxScore),
       score: maxScore,
       twinConfidence: last ? Number(last.twinCorrelation || asset.twinConfidence) : asset.twinConfidence,
-      verifiedSensorCount: new Set(related.map((e) => e.deviceId)).size,
+      verifiedSensorCount: new Set(related.map((e) => e.sensorRef || e.eventId)).size,
       lastUpdate: last?.timestamp || null,
       factors: last?.factors || null,
     };
@@ -76,11 +78,12 @@ export function eventsToCommandState(events: VerifiedEvent[]): CommandState {
   for (const evt of latest) {
     const count = Number(evt.localDeviceCount || 0);
     if (count < 2) continue;
+    const ref = evt.sensorRef || evt.eventId;
     for (let i = 0; i < Math.min(count, 4); i++) {
       correlations.push({
         eventId: evt.eventId,
-        fromDeviceId: evt.deviceId,
-        toDeviceId: `${evt.deviceId}-mesh-${i}`,
+        fromDeviceId: ref,
+        toDeviceId: `${ref}-mesh-${i}`,
         from: { lat: Number(evt.latitude), lon: Number(evt.longitude) },
         to: {
           lat: Number(evt.latitude) + Math.sin(i * 1.7) * 0.005,

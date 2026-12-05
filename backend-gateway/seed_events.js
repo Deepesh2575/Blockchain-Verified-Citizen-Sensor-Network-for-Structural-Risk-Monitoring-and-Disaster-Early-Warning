@@ -39,10 +39,6 @@ async function seed() {
             longitude: 77.2090,
             peakFrequencyHz: 12.8,
             aiAnomalyScore: 0.96,
-            sensorTier: "T1",
-            hasHardwareAttestation: true,
-            mockNearbyDetections: 124,
-            localDeviceCount: 124,
             status: "CRITICAL"
         }
     });
@@ -60,10 +56,6 @@ async function seed() {
             longitude: 77.2085,
             peakFrequencyHz: 2.38,
             aiAnomalyScore: 0.91,
-            sensorTier: "T1",
-            hasHardwareAttestation: true,
-            mockNearbyDetections: 88,
-            localDeviceCount: 88,
             status: "CRITICAL"
         }
     });

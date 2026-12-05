@@ -74,8 +74,7 @@ class BleMeshRouter(private val context: Context) {
         connectionsClient.startAdvertising(
             "SurvivorNode", SERVICE_ID, connectionLifecycleCallback, advertisingOptions
         ).addOnSuccessListener {
-            Log.d(TAG, "[BLE MESH] Advertising successfully started (P2P_CLUSTER).")
-            simulateRoutingHop() // For demo effect
+            Log.d(TAG, "[BLE MESH] Advertising started (P2P_CLUSTER).")
         }.addOnFailureListener { e ->
             Log.e(TAG, "[BLE MESH] Advertising failed", e)
         }
@@ -86,13 +85,6 @@ class BleMeshRouter(private val context: Context) {
         ).addOnSuccessListener {
             Log.d(TAG, "[BLE MESH] Discovery started.")
         }
-    }
-
-    private fun simulateRoutingHop() {
-        Log.d(TAG, "[BLE MESH] Hop 1: Connected to Peer Device A (Signal: -45dBm)")
-        Log.d(TAG, "[BLE MESH] Hop 2: Routed through Peer Device C (Signal: -60dBm)")
-        Log.d(TAG, "[BLE MESH] Hop 3: Perimeter Device found! Internet connection active.")
-        Log.d(TAG, "[BLE MESH] Payload successfully offloaded to macro network.")
     }
 
     fun stopMesh() {

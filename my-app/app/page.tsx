@@ -49,6 +49,8 @@ import {
   ResponsiveContainer
 } from "recharts";
 import { useCommandFeed } from "@/lib/command/useCommandFeed";
+import { gatewayAuthHeaders, gatewayOrigin } from "@/lib/command/gateway";
+import { fetchAndVerifyEventProof, type MerkleProofBundle } from "@/lib/merkleVerify";
 import type { GlobeSelection } from "@/components/godseye/CesiumGlobe";
 import { DEFAULT_LAYERS, type LayerId } from "@/lib/command/types";
 
@@ -65,11 +67,31 @@ const CesiumGlobe = dynamic(() => import("@/components/godseye/CesiumGlobe"), {
 
 interface EventPayload {
   eventId: string;
-  deviceId: string;
+  sensorRef: string;
+  geohash?: string;
   timestamp: string;
   finalRiskScore: string;
-  twinCorrelation: string;
+  twinCorrelation: string | null;
+  structureId?: string | null;
+  peakFrequencyHz?: number | null;
+  twinAssessment?: {
+    status?: string;
+    structureId?: string | null;
+    structureName?: string | null;
+    stiffnessLossPct?: number | null;
+    tamperDetected?: boolean;
+    classification?: string;
+    tamperReason?: string;
+    crowdOma?: {
+      contributingDevices?: number;
+      estimatedModalFreqHz?: number | null;
+      stiffnessLossPct?: number | null;
+      healthState?: string;
+    } | null;
+  } | null;
   ledgerHash: string;
+  merkleBatchId?: number | null;
+  leafHash?: string | null;
   status: string;
   latitude?: number;
   longitude?: number;
@@ -140,41 +162,167 @@ export default function DisasterCommandCenter() {
   const [isListening, setIsListening] = useState(false);
   const [voiceToast, setVoiceToast] = useState<string | null>(null);
 
-  // Agentic AI Swarm State
+  // Advisory AI Triage State (never claims automated real-world execution)
   const [showAgenticModal, setShowAgenticModal] = useState(false);
   const [isDispatchingAgentic, setIsDispatchingAgentic] = useState(false);
-  const [agenticLogs, setAgenticLogs] = useState<string[]>([
-    "[Agent-1: Medical] Standby - Monitoring regional ICU triage capacity.",
-    "[Agent-2: Traffic] Standby - Interfaced with Municipal Grid SCADA.",
-    "[Agent-3: Insurance] Standby - Solidity Parametric Contract 0xe7f1725E ready.",
-    "[Agent-4: Drone Ops] Standby - Autonomous Aero-V1 Swarm on tarmac."
-  ]);
+  const [agenticAdvisoryNotice, setAgenticAdvisoryNotice] = useState("AI suggestion, not an executed action");
+  const [agenticSimulated, setAgenticSimulated] = useState(false);
+  const [agenticSuggestions, setAgenticSuggestions] = useState<Array<{
+    agentRole: string;
+    priority: string;
+    recommendation: string;
+    advisoryOnly: boolean;
+  }>>([]);
 
   // Cyber-Physical Threat Evidence Room State
   const [showEvidenceRoom, setShowEvidenceRoom] = useState(false);
   const [evidenceEvent, setEvidenceEvent] = useState<EventPayload | null>(null);
   const [aiReportGenerating, setAiReportGenerating] = useState(false);
   const [aiForensicReport, setAiForensicReport] = useState<string | null>(null);
+  const [merkleBatches, setMerkleBatches] = useState<Array<{
+    batchId: number;
+    merkleRoot: string;
+    eventCount: number;
+    anchorStatus: string;
+    txHash: string | null;
+    gasUsed: string | null;
+    confirmationMs: number | null;
+  }>>([]);
+  const [verifiedProofs, setVerifiedProofs] = useState<Record<string, MerkleProofBundle>>({});
+  const [anchoringBatch, setAnchoringBatch] = useState(false);
 
-  // DePIN Tokenomics State
-  const [userTokenBalance, setUserTokenBalance] = useState(148.5);
-  const [hasClaimedRelief, setHasClaimedRelief] = useState(false);
+  const loadMerkleBatches = async () => {
+    try {
+      const res = await fetch(`${gatewayOrigin()}/api/merkle/batches`, {
+        headers: gatewayAuthHeaders(),
+      });
+      if (res.ok) {
+        const body = await res.json();
+        if (Array.isArray(body.batches)) setMerkleBatches(body.batches);
+      }
+    } catch {
+      // Gateway offline
+    }
+  };
 
-  // Drone View State
-  const [droneTargetCoords, setDroneTargetCoords] = useState("28.6139° N, 77.2090° E");
+  const handleAnchorBatch = async () => {
+    setAnchoringBatch(true);
+    try {
+      await fetch(`${gatewayOrigin()}/api/merkle/anchor-batch`, {
+        method: "POST",
+        headers: { ...gatewayAuthHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ maxEvents: 100 }),
+      });
+      await loadMerkleBatches();
+    } finally {
+      setAnchoringBatch(false);
+    }
+  };
+
+  const handleVerifyEventProof = async (eventId: string) => {
+    try {
+      const bundle = await fetchAndVerifyEventProof(eventId);
+      setVerifiedProofs((prev) => ({ ...prev, [eventId]: bundle }));
+    } catch {
+      // Ignore if offline or unanchored
+    }
+  };
+
+  // Quality-Weighted Incentive Ledger State (Server-Derived; zero uptime stub)
+  const [incentiveSummary, setIncentiveSummary] = useState<{
+    totals: {
+      totalRewardAtr: number;
+      totalPenaltyAtr: number;
+      totalNetAtr: number;
+      totalEntries: number;
+      rewardedSensors: number;
+    };
+    leaderboard: Array<{
+      sensorRef: string;
+      hardwareTier: string;
+      verifiedSubmissions: number;
+      confirmedSubmissions: number;
+      grossRewardAtr: number;
+      slashedAtr: number;
+      netBalanceAtr: number;
+    }>;
+  } | null>(null);
+  const [gamingAnalysis, setGamingAnalysis] = useState<{
+    allAttacksUnprofitable: boolean;
+    scenarios: Array<{
+      strategy: string;
+      attackersOrDevices: number;
+      grossRewardAtr: number;
+      netProfitAtr: number;
+      verdict: string;
+    }>;
+  } | null>(null);
+
+  const loadIncentiveState = async () => {
+    try {
+      const [sumRes, gameRes] = await Promise.all([
+        fetch(`${gatewayOrigin()}/api/incentives/summary`, { headers: gatewayAuthHeaders() }),
+        fetch(`${gatewayOrigin()}/api/incentives/gaming-analysis`, { headers: gatewayAuthHeaders() }),
+      ]);
+      if (sumRes.ok) {
+        setIncentiveSummary(await sumRes.json());
+      }
+      if (gameRes.ok) {
+        setGamingAnalysis(await gameRes.json());
+      }
+    } catch {
+      // Gateway offline
+    }
+  };
+
+  // Drone Simulator & Multimodal Image Upload Vision State
+  const [droneTargetCoords, setDroneTargetCoords] = useState("Unassigned (Select/Upload Inspection Image)");
+  const [visionAnalyzing, setVisionAnalyzing] = useState(false);
+  const [visionError, setVisionError] = useState<string | null>(null);
   const [droneAssessment, setDroneAssessment] = useState<{
-    rubbleType: string;
-    collapsePattern: string;
-    survivabilityIndex: string;
-    logisticsRecommendation: string;
-    hazards: string[];
-  }>({
-    rubbleType: "Reinforced Concrete & Steel Girders",
-    collapsePattern: "Transverse Shear / Pancake Failure",
-    survivabilityIndex: "Moderate (Air pockets localized in eastern quadrant)",
-    logisticsRecommendation: "DISPATCH 50-Ton Crawler Crane + Hydraulic Concrete Cutters",
-    hazards: ["Exposed 11kV Power Lines", "Unstable load-bearing pier 4"]
-  });
+    analyzed: boolean;
+    simulation?: boolean;
+    advisoryNotice?: string;
+    rubbleType?: string;
+    collapsePattern?: string;
+    survivabilityIndex?: string;
+    logisticsRecommendation?: string;
+    hazards?: string[];
+    message?: string;
+  } | null>(null);
+
+  const handleVisionImageUpload = async (file: File | null) => {
+    if (!file) return;
+    setVisionAnalyzing(true);
+    setVisionError(null);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("Failed to read file"));
+        reader.readAsDataURL(file);
+      });
+      const top = liveEvents[0];
+      const res = await fetch(`${gatewayOrigin()}/api/vision/analyze-rubble`, {
+        method: "POST",
+        headers: { ...gatewayAuthHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          imageBase64: dataUrl,
+          mimeType: file.type,
+          coordinates: top ? { latitude: top.latitude, longitude: top.longitude } : null,
+        }),
+      });
+      const body = await res.json();
+      setDroneAssessment(body);
+      if (top) {
+        setDroneTargetCoords(`${top.latitude?.toFixed(4)}° N, ${top.longitude?.toFixed(4)}° E (SIM HOOK)`);
+      }
+    } catch (err) {
+      setVisionError(err instanceof Error ? err.message : "Vision upload error");
+    } finally {
+      setVisionAnalyzing(false);
+    }
+  };
 
   // Connect to Gateway command state feed for Cesium & Live Sync
   const verifiedEventsNormalized = useMemo(() => {
@@ -192,15 +340,16 @@ export default function DisasterCommandCenter() {
   const maxRisk = liveEvents.reduce((max, evt) => Math.max(max, parseFloat(evt.finalRiskScore || "0")), 0);
   const currentRisk = hasCriticalEvent ? Math.min(88 + (maxRisk * 10), 99).toFixed(0) : "14";
 
-  // Check for Cyber-Physical SCADA Tamper
-  const cyberThreatEvent = liveEvents.find(evt => parseFloat(evt.twinCorrelation || "1.0") < 0.40);
+  // Check for Cyber-Physical SCADA Tamper using server hypothesis test (never flag 0.8 Hz natural quakes)
+  const cyberThreatEvent = liveEvents.find(evt => evt.twinAssessment?.tamperDetected === true);
 
   // Polling Gateway Events
   useEffect(() => {
     const fetchEvents = async () => {
       try {
-        const hostname = typeof window !== "undefined" ? window.location.hostname || "localhost" : "localhost";
-        const res = await fetch(`http://${hostname}:4000/api/events`);
+        const res = await fetch(`${gatewayOrigin()}/api/events`, {
+          headers: gatewayAuthHeaders(),
+        });
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data)) {
@@ -212,7 +361,13 @@ export default function DisasterCommandCenter() {
       }
     };
     fetchEvents();
-    const interval = setInterval(fetchEvents, 2500);
+    loadMerkleBatches();
+    loadIncentiveState();
+    const interval = setInterval(() => {
+      fetchEvents();
+      loadMerkleBatches();
+      loadIncentiveState();
+    }, 2500);
     return () => clearInterval(interval);
   }, []);
 
@@ -303,30 +458,30 @@ export default function DisasterCommandCenter() {
     }
   };
 
-  // Trigger Agentic Swarm Dispatch
+  // Trigger Advisory AI Triage (strictly structured telemetry -> advisory suggestions only)
   const triggerAgenticSwarm = async () => {
     setShowAgenticModal(true);
     setIsDispatchingAgentic(true);
     try {
       const topEvent = liveEvents[0] || {
-        latitude: 28.6139,
-        longitude: 77.2090,
-        finalRiskScore: currentRisk,
-        localDeviceCount: 124
+        latitude: null,
+        longitude: null,
+        finalRiskScore: "0",
+        status: "NORMAL",
       };
       const res = await fetch("/api/agents", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ eventData: topEvent })
+        body: JSON.stringify({ eventData: topEvent }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.actions && Array.isArray(data.actions)) {
-          setAgenticLogs(data.actions);
-        }
+      const data = await res.json();
+      if (Array.isArray(data.suggestions)) {
+        setAgenticSuggestions(data.suggestions);
       }
+      setAgenticAdvisoryNotice(data.advisoryNotice || "AI suggestion, not an executed action");
+      setAgenticSimulated(Boolean(data.simulation));
     } catch {
-      // Fallback already populated
+      setAgenticSuggestions([]);
     } finally {
       setIsDispatchingAgentic(false);
     }
@@ -340,36 +495,33 @@ export default function DisasterCommandCenter() {
     setAiForensicReport(null);
 
     setTimeout(() => {
-      const isCyber = parseFloat(evt.twinCorrelation || "1.0") < 0.40;
+      const isCyber = evt.twinAssessment?.tamperDetected === true;
+      const measuredFreq = evt.peakFrequencyHz ?? evt.twinAssessment?.crowdOma?.estimatedModalFreqHz;
+      const structureLabel = evt.twinAssessment?.structureName || evt.structureId || 'Unregistered Location (No Twin)';
       if (isCyber) {
         setAiForensicReport(
           `🚨 NDMA FORENSIC EVIDENCE REPORT: CYBER-PHYSICAL SCADA TAMPERING DETECTED\n\n` +
           `• Event ID: ${evt.eventId}\n` +
-          `• Target Asset: Downtown Bridge Delta-17 (Lat: ${evt.latitude || 28.6139}, Lon: ${evt.longitude || 77.2090})\n` +
-          `• Measured Vibration Frequency: 12.8 Hz\n` +
-          `• Digital Twin Resonant Frequency: 2.4 Hz (Tolerance: ±0.5 Hz)\n` +
-          `• Physics Correlation Index: ${(parseFloat(evt.twinCorrelation || "0.2") * 100).toFixed(1)}% [CRITICAL MISMATCH]\n` +
+          `• Target Asset: ${structureLabel} (Lat: ${evt.latitude ?? 'N/A'}, Lon: ${evt.longitude ?? 'N/A'})\n` +
+          `• Measured Vibration Frequency: ${measuredFreq !== null && measuredFreq !== undefined ? `${measuredFreq} Hz` : 'N/A'}\n` +
+          `• Hypothesis Test Finding: ${evt.twinAssessment?.tamperReason || 'Non-physical / inconsistent injection'}\n` +
+          `• Physics Correlation Index: ${evt.twinCorrelation ? (parseFloat(evt.twinCorrelation) * 100).toFixed(1) + '%' : 'N/A'}\n` +
           `• Hardware Keystore Signature: VERIFIED (Device TEE Validated)\n\n` +
           `FORENSIC DIAGNOSIS:\n` +
-          `Vibration spectra indicate forced harmonic excitation characteristic of active hydraulic damper override or SCADA PLC manipulation, rather than natural subterranean seismic tectonic shear waves.\n\n` +
-          `RECOMMENDED IMMEDIATE ACTIONS:\n` +
-          `1. Disconnect Bridge Delta-17 active damping actuators from municipal IP subnet.\n` +
-          `2. Lock automated highway boom barriers (Bypass physical controller).\n` +
-          `3. Dispatch CERT-In Cyber Forensic Swarm to substations Sector 4 & 7.\n` +
-          `4. Anchor forensic telemetry hash to Hyperledger Fabric for legal audit.`
+          `Vibration spectra indicate non-physical harmonic injection or cross-device inconsistency rather than natural seismic ground motion.\n\n` +
+          `RECOMMENDED DIAGNOSTIC STEPS (Advisory — not an executed action):\n` +
+          `1. Audit actuator & PLC telemetry for ${structureLabel}.\n` +
+          `2. Cross-check adjacent co-located attested sensor spectra.\n` +
+          `3. Preserve forensic event receipt hash for operator review.`
         );
       } else {
         setAiForensicReport(
-          `⚠️ NDMA DISASTER FORENSIC REPORT: NATURAL SEISMIC TECTIONIC EVENT\n\n` +
+          `⚠️ NDMA STRUCTURAL & SEISMIC ADVISORY REPORT\n\n` +
           `• Event ID: ${evt.eventId}\n` +
-          `• Epicenter: Lat: ${evt.latitude || 28.6139}, Lon: ${evt.longitude || 77.2090}\n` +
-          `• Measured Frequency: 2.38 Hz | Structural Baseline: 2.4 Hz\n` +
-          `• Physics Correlation: ${(parseFloat(evt.twinCorrelation || "0.98") * 100).toFixed(1)}% [RESONANCE LOCK]\n` +
-          `• AI Risk Score: ${evt.finalRiskScore} [CRITICAL COLLAPSE DANGER]\n\n` +
-          `AUTONOMOUS ACTION TAKEN:\n` +
-          `1. Parametric Insurance Smart Contract 0xe7f1725E executed relief disbursement.\n` +
-          `2. Autonomous Aero-V1 drone dispatched for live aerial survey.\n` +
-          `3. SMS evacuation cascade transmitted to 14,020 citizens.`
+          `• Asset / Zone: ${structureLabel} (Lat: ${evt.latitude ?? 'N/A'}, Lon: ${evt.longitude ?? 'N/A'})\n` +
+          `• Measured Peak Frequency: ${measuredFreq !== null && measuredFreq !== undefined ? `${measuredFreq} Hz` : 'N/A'} | Classification: ${evt.twinAssessment?.classification || 'natural_seismic'}\n` +
+          `• Physics Compatibility: ${evt.twinCorrelation ? (parseFloat(evt.twinCorrelation) * 100).toFixed(1) + '%' : 'NO TWIN'} | Stiffness Shift: ${evt.twinAssessment?.stiffnessLossPct !== null && evt.twinAssessment?.stiffnessLossPct !== undefined ? `${evt.twinAssessment.stiffnessLossPct}%` : 'N/A'}\n` +
+          `• Server Risk Score: ${evt.finalRiskScore} [Advisory — not an executed action]`
         );
       }
       setAiReportGenerating(false);
@@ -442,13 +594,13 @@ export default function DisasterCommandCenter() {
               <span>{isListening ? "LISTENING..." : "VOCAL AI"}</span>
             </button>
 
-            {/* Autonomous Swarm Dispatch Button */}
+            {/* AI Advisory Triage Button */}
             <button
               onClick={triggerAgenticSwarm}
               className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white text-xs font-bold font-mono tracking-wider shadow-[0_0_15px_rgba(0,229,255,0.3)] cursor-pointer"
             >
               <Cpu className="w-4 h-4" />
-              <span>AGENTIC SWARM</span>
+              <span>AI ADVISORY</span>
             </button>
 
             {/* Incident Alert / System Status */}
@@ -475,7 +627,9 @@ export default function DisasterCommandCenter() {
                   {gatewayConnected ? "LIVE WS" : "POLLING"}
                 </span>
               </div>
-              <div className="text-white">09:42:17 UTC</div>
+              <div className="text-slate-400">
+                SYNC: <span className="text-white">{commandState.generatedAt ? new Date(commandState.generatedAt).toLocaleTimeString() : "—"}</span>
+              </div>
             </div>
           </div>
         </header>
@@ -514,9 +668,20 @@ export default function DisasterCommandCenter() {
               </div>
 
               <div className="absolute bottom-4 left-4 right-4 flex justify-between items-end z-10 font-mono text-xs text-cyan-400 bg-slate-900/70 p-3 rounded backdrop-blur border border-slate-800">
-                <div>STRUCTURAL VIBRATION: {hasCriticalEvent ? "78.4 mm/s" : "1.2 mm/s"}</div>
-                <div>PHYSICS CORRELATION: <span className="text-green-400">98% MATCH (2.38 Hz / 2.40 Hz)</span></div>
-                <div className="text-slate-400">STATUS: {hasCriticalEvent ? "CRITICAL STRESS" : "STABLE"}</div>
+                {(() => {
+                  const latest = liveEvents[0];
+                  const oma = latest?.twinAssessment?.crowdOma;
+                  const assetName = latest?.twinAssessment?.structureName || latest?.structureId || "NO TWIN (UNREGISTERED)";
+                  const corr = latest?.twinCorrelation ? `${(parseFloat(latest.twinCorrelation) * 100).toFixed(0)}%` : "NO TWIN";
+                  const freq = oma?.estimatedModalFreqHz ?? latest?.peakFrequencyHz;
+                  return (
+                    <>
+                      <div>ASSET: <span className="text-white">{assetName}</span></div>
+                      <div>PHYSICS / MODAL: <span className="text-green-400">{corr}{freq ? ` (${freq} Hz)` : ""}</span></div>
+                      <div className="text-slate-400">STIFFNESS SHIFT: {oma?.stiffnessLossPct !== null && oma?.stiffnessLossPct !== undefined ? `${oma.stiffnessLossPct}%` : "N/A"}</div>
+                    </>
+                  );
+                })()}
               </div>
             </div>
 
@@ -611,33 +776,33 @@ export default function DisasterCommandCenter() {
               </div>
             </div>
 
-            {/* 4. AUTOMATED RESPONSE FEED */}
+            {/* 4. SERVER-VERIFIED CONSENSUS & ADVISORY LOG */}
             <div className="panel col-span-4 row-span-1 shadow-2xl">
               <div className="panel-header flex justify-between">
-                <span className="text-xs tracking-widest text-white/90">4. AUTOMATED ACTION LOG</span>
+                <span className="text-xs tracking-widest text-white/90">4. SERVER VERIFICATION LOG</span>
                 <AlertTriangle className="w-4 h-4 text-orange-500" />
               </div>
               <div className="panel-content overflow-y-auto font-mono text-xs p-3 bg-[#080d1a]">
                 <div className="space-y-3">
                   {hasCriticalEvent && (
-                    <>
-                      <div className="p-2.5 bg-red-950/30 border-l-2 border-red-500 rounded-r text-[11px]">
-                        <strong className="text-red-400">CRITICAL ANOMALY ANCHORED</strong>
-                        <p className="text-slate-400 mt-0.5">Municipal SMS evacuation broadcast triggered for 14,020 citizens.</p>
-                      </div>
-                      <div className="p-2.5 bg-orange-950/30 border-l-2 border-orange-500 rounded-r text-[11px]">
-                        <strong className="text-orange-400">INFRASTRUCTURE LOCKDOWN</strong>
-                        <p className="text-slate-400 mt-0.5">Automated boom barriers activated on Bridge Delta-17.</p>
-                      </div>
-                    </>
+                    <div className="p-2.5 bg-red-950/30 border-l-2 border-red-500 rounded-r text-[11px]">
+                      <strong className="text-red-400">CRITICAL CONSENSUS VERIFIED</strong>
+                      <p className="text-slate-400 mt-0.5">
+                        Operator review &amp; k-of-n oracle threshold check ready (AI triage is advisory only).
+                      </p>
+                    </div>
                   )}
                   <div className="p-2.5 border-l-2 border-cyan-500/50 rounded-r text-[11px]">
-                    <strong className="text-cyan-400">BLE MESH NETWORK ACTIVE</strong>
-                    <p className="text-slate-400 mt-0.5">124 local edge nodes gossiping ad-hoc state offline.</p>
+                    <strong className="text-cyan-400">ATTESTED SENSOR QUORUM</strong>
+                    <p className="text-slate-400 mt-0.5">
+                      {commandState.sensors.length} pseudonymized nodes verified · {commandState.events.length} stored events
+                    </p>
                   </div>
                   <div className="p-2.5 border-l-2 border-slate-700 rounded-r text-[11px]">
-                    <strong className="text-slate-300">PARAMETRIC CONTRACT STANDBY</strong>
-                    <p className="text-slate-400 mt-0.5">Instant micro-relief smart contract deployed on EVM local node.</p>
+                    <strong className="text-slate-300">MERKLE BATCHING STATUS</strong>
+                    <p className="text-slate-400 mt-0.5">
+                      {merkleBatches.length} batches · latest status: {merkleBatches[0]?.anchorStatus || "NO_BATCH_YET"}
+                    </p>
                   </div>
                 </div>
               </div>
@@ -685,7 +850,7 @@ export default function DisasterCommandCenter() {
                 </div>
                 <div className="space-y-1.5 text-slate-300">
                   {"name" in selectedGlobeItem.payload && <div>Name: <span className="text-white font-bold">{selectedGlobeItem.payload.name}</span></div>}
-                  {"deviceId" in selectedGlobeItem.payload && <div>Node ID: <span className="text-cyan-400">{selectedGlobeItem.payload.deviceId}</span></div>}
+                  {"sensorRef" in selectedGlobeItem.payload && <div>Node Ref: <span className="text-cyan-400">{selectedGlobeItem.payload.sensorRef}</span></div>}
                   {"stage" in selectedGlobeItem.payload && <div>Risk Stage: <span className="text-red-400 font-bold">{selectedGlobeItem.payload.stage}</span></div>}
                   {"score" in selectedGlobeItem.payload && <div>Risk Score: <span className="text-amber-400">{selectedGlobeItem.payload.score}</span></div>}
                   {"twinConfidence" in selectedGlobeItem.payload && <div>Physics Match: <span className="text-green-400">{((selectedGlobeItem.payload.twinConfidence ?? 0) * 100).toFixed(0)}%</span></div>}
@@ -707,68 +872,57 @@ export default function DisasterCommandCenter() {
         )}
 
         {/* ------------------------------------------------------------- */}
-        {/* TAB 3: SENSORS PROFILER */}
+        {/* TAB 3: SENSORS PROFILER (SERVER-VERIFIED ONLY) */}
         {/* ------------------------------------------------------------- */}
         {activeTab === "SENSORS" && (
           <div className="flex-1 p-6 flex flex-col gap-6 overflow-hidden">
             <div className="panel-header border-b-0 flex justify-between items-center">
-              <span className="text-xs tracking-widest text-white/90">CONNECTED CITIZEN SMARTPHONE SENSORS (TEE KESTORE SIGNED)</span>
-              <div className="text-xs font-mono text-cyan-400">Total Active Quorum: 124 Nodes</div>
+              <span className="text-xs tracking-widest text-white/90">VERIFIED PSEUDONYMIZED CITIZEN SENSORS (ATTESTED KEYSTORE + ML-DSA-65)</span>
+              <div className="text-xs font-mono text-cyan-400">Verified Nodes: {commandState.sensors.length}</div>
             </div>
             <div className="flex-1 overflow-auto bg-slate-900/20 border border-slate-800 rounded">
               <table className="w-full text-left border-collapse text-xs">
                 <thead className="bg-[#0B1120] text-cyan-500 font-mono border-b border-slate-800">
                   <tr>
-                    <th className="p-3 font-normal tracking-wider">NODE ID</th>
-                    <th className="p-3 font-normal tracking-wider">DEVICE TIER</th>
-                    <th className="p-3 font-normal tracking-wider">EDGE AI MODEL</th>
-                    <th className="p-3 font-normal tracking-wider">SAMPLING</th>
-                    <th className="p-3 font-normal tracking-wider">TEE SIGNATURE</th>
-                    <th className="p-3 font-normal tracking-wider">BATTERY</th>
-                    <th className="p-3 font-normal tracking-wider">STATUS</th>
+                    <th className="p-3 font-normal tracking-wider">SENSOR REF (SALTED)</th>
+                    <th className="p-3 font-normal tracking-wider">GEOHASH CELL</th>
+                    <th className="p-3 font-normal tracking-wider">SERVER TRUST (T)</th>
+                    <th className="p-3 font-normal tracking-wider">RISK SCORE</th>
+                    <th className="p-3 font-normal tracking-wider">SIGNATURE</th>
+                    <th className="p-3 font-normal tracking-wider">STRUCTURE</th>
+                    <th className="p-3 font-normal tracking-wider">STAGE</th>
                   </tr>
                 </thead>
                 <tbody className="text-slate-300 font-mono">
-                  {[
-                    { id: "CITIZEN_DEVICE_402", tier: "T1 (Premium)", model: "CNN-LSTM 250KB", rate: "100 Hz", sig: "ECDSA + ML-DSA PQC", batt: "88%", status: "STREAMING" },
-                    { id: "CSN-7A3F-DELHI", tier: "T1 (Premium)", model: "CNN-LSTM 250KB", rate: "100 Hz", sig: "ECDSA secp256r1", batt: "84%", status: "ACTIVE" },
-                    { id: "CSN-2B91-MUMBAI", tier: "T2 (Mid)", model: "1D-CNN 50KB", rate: "50 Hz", sig: "ECDSA secp256r1", batt: "42%", status: "ACTIVE" },
-                    { id: "CSN-9F21-NOIDA", tier: "T1 (Premium)", model: "CNN-LSTM 250KB", rate: "100 Hz", sig: "Dilithium-5 PQC", batt: "14%", status: "THROTTLED" },
-                    { id: "CSN-4C55-JAIPUR", tier: "T3 (Entry)", model: "1D-CNN 50KB", rate: "50 Hz", sig: "ECDSA secp256r1", batt: "98%", status: "ACTIVE" },
-                    { id: "CSN-1E82-BENGALURU", tier: "T1 (Premium)", model: "CNN-LSTM 250KB", rate: "100 Hz", sig: "ECDSA + ML-DSA PQC", batt: "100%", status: "ACTIVE" }
-                  ].map((node, i) => (
-                    <tr key={i} className="border-b border-slate-800/80 hover:bg-slate-800/40 transition-colors">
-                      <td className="p-3 text-white font-bold">{node.id}</td>
-                      <td className="p-3">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                          node.tier.startsWith("T1") ? "bg-green-500/20 text-green-400 border border-green-500/30" : "bg-blue-500/20 text-blue-400 border border-blue-500/30"
-                        }`}>
-                          {node.tier}
-                        </span>
-                      </td>
-                      <td className="p-3 text-slate-400">{node.model}</td>
-                      <td className="p-3 text-cyan-400">{node.rate}</td>
-                      <td className="p-3 text-slate-400">
-                        <span className="flex items-center gap-1 text-green-400 text-[11px]">
-                          <Lock className="w-3 h-3 text-green-500" /> {node.sig}
-                        </span>
-                      </td>
-                      <td className="p-3">
-                        <div className="flex items-center gap-2">
-                          <div className="w-14 h-1.5 bg-slate-800 rounded overflow-hidden">
-                            <div className={`h-full ${parseInt(node.batt) > 20 ? "bg-green-500" : "bg-red-500"}`} style={{ width: node.batt }}></div>
-                          </div>
-                          <span className="text-[10px] text-slate-500">{node.batt}</span>
-                        </div>
-                      </td>
-                      <td className="p-3">
-                        <span className={`flex items-center gap-1.5 text-[11px] font-bold ${node.status === "STREAMING" ? "text-cyan-400 animate-pulse" : "text-green-500"}`}>
-                          <span className={`w-1.5 h-1.5 rounded-full ${node.status === "STREAMING" ? "bg-cyan-400" : "bg-green-500"}`}></span>
-                          {node.status}
-                        </span>
+                  {commandState.sensors.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="p-6 text-center text-slate-500">
+                        No attested sensor telemetry ingested yet.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    commandState.sensors.map((node) => (
+                      <tr key={node.sensorRef} className="border-b border-slate-800/80 hover:bg-slate-800/40 transition-colors">
+                        <td className="p-3 text-white font-bold">{node.sensorRef}</td>
+                        <td className="p-3 text-slate-400">{node.geohash || "—"}</td>
+                        <td className="p-3 text-cyan-400">{(node.trust * 100).toFixed(0)}%</td>
+                        <td className="p-3 text-amber-400">{node.anomaly.toFixed(2)}</td>
+                        <td className="p-3 text-slate-400">
+                          <span className="flex items-center gap-1 text-green-400 text-[11px]">
+                            <Lock className="w-3 h-3 text-green-500" /> {node.signature}
+                          </span>
+                        </td>
+                        <td className="p-3 text-slate-400">{node.structureId || "no_twin"}</td>
+                        <td className="p-3">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            node.stage === "CRITICAL" ? "bg-red-500/20 text-red-400" : "bg-green-500/20 text-green-400"
+                          }`}>
+                            {node.stage}
+                          </span>
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
@@ -805,10 +959,11 @@ export default function DisasterCommandCenter() {
               </Map>
             </div>
 
-            {/* BLE MESH NODE TOPOLOGY */}
+            {/* BLE MESH NODE TOPOLOGY (SIMULATION) */}
             <div className="panel col-span-4 relative overflow-hidden">
-              <div className="panel-header absolute top-0 w-full z-10 border-b-0 bg-gradient-to-b from-[#0B1120] to-transparent">
+              <div className="panel-header absolute top-0 w-full z-10 border-b-0 bg-gradient-to-b from-[#0B1120] to-transparent flex justify-between items-center">
                 <span className="text-xs tracking-widest text-white/90">AD-HOC BLE TOPOLOGY</span>
+                <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono">SIMULATION</span>
               </div>
               <div className="w-full h-full relative flex items-center justify-center bg-[#040914]">
                 <div className="w-64 h-64 rounded-full border border-cyan-500/30 relative">
@@ -827,16 +982,16 @@ export default function DisasterCommandCenter() {
 
                 <div className="absolute bottom-4 left-4 right-4 bg-slate-900/90 border border-slate-700 p-3 rounded text-xs z-20 backdrop-blur font-mono">
                   <div className="text-white mb-1.5 border-b border-slate-700 pb-1 flex justify-between">
-                    <span>RELAY NODE: CITIZEN_402</span>
-                    <span className="text-green-400 font-bold">5G UPLINK</span>
+                    <span>SCHEMATIC MESH PREVIEW</span>
+                    <span className="text-amber-300 font-bold">SIMULATION</span>
                   </div>
                   <div className="flex justify-between items-center mb-1">
-                    <span className="text-slate-400">Offline Peering</span>
-                    <span className="text-cyan-400">BLE 5.2 (5 Hops)</span>
+                    <span className="text-slate-400">Server Consensus Links</span>
+                    <span className="text-cyan-400">{commandState.correlations.length} verified</span>
                   </div>
                   <div className="flex justify-between items-center">
-                    <span className="text-slate-400">Signal (RSSI)</span>
-                    <span className="text-green-400">-52 dBm</span>
+                    <span className="text-slate-400">Coarsened Nodes</span>
+                    <span className="text-green-400">{commandState.sensors.length} active</span>
                   </div>
                 </div>
               </div>
@@ -845,98 +1000,104 @@ export default function DisasterCommandCenter() {
         )}
 
         {/* ------------------------------------------------------------- */}
-        {/* TAB 5: ANALYTICS & HIGH-FREQUENCY WAVEFORMS */}
+        {/* TAB 5: ANALYTICS (SERVER-VERIFIED TELEMETRY ONLY) */}
         {/* ------------------------------------------------------------- */}
         {activeTab === "ANALYTICS" && (
           <div className="flex-1 p-6 grid grid-cols-12 grid-rows-[55%_45%] gap-6 overflow-hidden">
-            {/* HISTORICAL PGA TIMELINE */}
+            {/* VERIFIED RISK SCORE TIMELINE */}
             <div className="panel col-span-8 row-span-1">
               <div className="panel-header">
-                <span>PGA (PEAK GROUND ACCELERATION) OVER TIME (g-force)</span>
-                <span className="text-[10px] text-cyan-400 font-mono">SAMPLING: 100 Hz</span>
+                <span>VERIFIED SERVER RISK SCORE TIMELINE</span>
+                <span className="text-[10px] text-cyan-400 font-mono">EVENTS: {liveEvents.length}</span>
               </div>
               <div className="panel-content">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart
-                    data={Array.from({ length: 50 }).map((_, i) => ({
-                      time: `-${50 - i}m`,
-                      value: Number((Math.abs(Math.sin(i * 0.45)) * 1.8 + (i === 38 ? 7.6 : 0) + (Math.abs(Math.sin(i * 123.45)) * 0.4)).toFixed(2))
-                    }))}
-                  >
-                    <defs>
-                      <linearGradient id="pgaGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#00E5FF" stopOpacity={0.4} />
-                        <stop offset="95%" stopColor="#00E5FF" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <XAxis dataKey="time" stroke="#475569" fontSize={10} tickMargin={8} />
-                    <YAxis stroke="#475569" fontSize={10} tickMargin={8} />
-                    <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" vertical={false} />
-                    <RechartsTooltip contentStyle={{ backgroundColor: "#0B1120", borderColor: "#1E293B", color: "#fff" }} />
-                    <Area type="monotone" dataKey="value" stroke="#00E5FF" strokeWidth={2.5} fillOpacity={1} fill="url(#pgaGrad)" />
-                  </AreaChart>
-                </ResponsiveContainer>
+                {liveEvents.length === 0 ? (
+                  <div className="h-full flex items-center justify-center text-xs font-mono text-slate-500">
+                    No verified events yet. Risk timeline populates strictly from gateway telemetry.
+                  </div>
+                ) : (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart
+                      data={liveEvents.slice().reverse().map((e, i) => ({
+                        time: e.eventId?.slice(-6) || `#${i + 1}`,
+                        value: Number(parseFloat(e.finalRiskScore || "0").toFixed(3)),
+                      }))}
+                    >
+                      <defs>
+                        <linearGradient id="pgaGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#00E5FF" stopOpacity={0.4} />
+                          <stop offset="95%" stopColor="#00E5FF" stopOpacity={0} />
+                        </linearGradient>
+                      </defs>
+                      <XAxis dataKey="time" stroke="#475569" fontSize={10} tickMargin={8} />
+                      <YAxis domain={[0, 1]} stroke="#475569" fontSize={10} tickMargin={8} />
+                      <CartesianGrid strokeDasharray="3 3" stroke="#1E293B" vertical={false} />
+                      <RechartsTooltip contentStyle={{ backgroundColor: "#0B1120", borderColor: "#1E293B", color: "#fff" }} />
+                      <Area type="monotone" dataKey="value" stroke="#00E5FF" strokeWidth={2.5} fillOpacity={1} fill="url(#pgaGrad)" />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                )}
               </div>
             </div>
 
-            {/* FREQUENCY DISTRIBUTION */}
+            {/* MEASURED DOMINANT FREQUENCIES */}
             <div className="panel col-span-4 row-span-1">
-              <div className="panel-header">SEISMIC FREQUENCY SPECTRUM (Hz)</div>
+              <div className="panel-header">VERIFIED PEAK FREQUENCIES (Hz)</div>
               <div className="panel-content flex items-end justify-between px-4 gap-1.5">
-                {Array.from({ length: 18 }).map((_, i) => (
-                  <div key={i} className="flex-1 flex flex-col items-center gap-1 h-full justify-end">
-                    <div
-                      className="w-full bg-gradient-to-t from-cyan-600 to-amber-500 rounded-t"
-                      style={{ height: `${Math.abs(Math.sin(i * 54.321)) * 75 + 15}%` }}
-                    ></div>
-                    <span className="text-[8px] text-slate-500 font-mono">{(i * 0.8 + 0.5).toFixed(1)}</span>
+                {liveEvents.filter((e) => typeof e.peakFrequencyHz === "number").length === 0 ? (
+                  <div className="w-full h-full flex items-center justify-center text-xs font-mono text-slate-500 text-center">
+                    No Welch PSD peakFrequencyHz readings received yet.
+                  </div>
+                ) : (
+                  liveEvents
+                    .filter((e) => typeof e.peakFrequencyHz === "number")
+                    .slice(0, 12)
+                    .map((e, i) => {
+                      const hz = Number(e.peakFrequencyHz || 0);
+                      const pct = Math.min(100, Math.max(10, (hz / 15) * 100));
+                      return (
+                        <div key={e.eventId || i} className="flex-1 flex flex-col items-center gap-1 h-full justify-end">
+                          <div
+                            className={`w-full rounded-t ${e.twinAssessment?.tamperDetected ? "bg-red-500" : "bg-gradient-to-t from-cyan-600 to-emerald-500"}`}
+                            style={{ height: `${pct}%` }}
+                          ></div>
+                          <span className="text-[8px] text-slate-400 font-mono">{hz.toFixed(1)}</span>
+                        </div>
+                      );
+                    })
+                )}
+              </div>
+            </div>
+
+            {/* STRUCTURE MODAL STIFFNESS TRACKING */}
+            <div className="panel col-span-6 row-span-1">
+              <div className="panel-header">
+                <span>OPERATIONAL MODAL IDENTIFICATION (OMA STIFFNESS)</span>
+                <span className="text-[10px] text-cyan-400 font-mono">RUSTFFT-6.1</span>
+              </div>
+              <div className="panel-content overflow-auto p-3 font-mono text-xs space-y-2">
+                {commandState.structures.map((st) => (
+                  <div key={st.id} className="flex justify-between items-center p-2 bg-slate-900/60 border border-slate-800 rounded">
+                    <span className="text-slate-200">{st.name}</span>
+                    <span className="text-cyan-400">{st.estimatedModalFreqHz ? `${st.estimatedModalFreqHz} Hz` : "No OMA yet"}</span>
+                    <span className="text-slate-400">{st.stiffnessLossPct !== null && st.stiffnessLossPct !== undefined ? `${st.stiffnessLossPct}% shift` : "—"}</span>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* ACOUSTIC MICROPHONE SPECTRUM */}
-            <div className="panel col-span-6 row-span-1">
-              <div className="panel-header">
-                <span>ACOUSTIC MICROPHONE SPECTRUM (CRACK PROPAGATION)</span>
-                <span className="text-[10px] text-slate-400 font-mono">AUDIO RISK: 0.12</span>
-              </div>
-              <div className="panel-content flex items-end gap-1 justify-between h-full p-3">
-                {Array.from({ length: 36 }).map((_, i) => {
-                  const pseudoRandom = Math.abs(Math.sin(i * 12.9898 + 78.233));
-                  const height = hasCriticalEvent ? pseudoRandom * 75 + 25 : pseudoRandom * 35 + 10;
-                  const isHigh = height > 65;
-                  return (
-                    <div key={i} className="w-full flex flex-col justify-end gap-[2px] h-full opacity-85" style={{ height: `${height}%` }}>
-                      {Array.from({ length: Math.floor(height / 12) }).map((_, j) => (
-                        <div key={j} className={`w-full h-1.5 rounded-sm ${isHigh && j > 4 ? "bg-orange-500" : "bg-cyan-500"}`}></div>
-                      ))}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* FFT FREQUENCY DOMAIN WITH RESONANCE LOCK */}
+            {/* CONSENSUS SUMMARY */}
             <div className="panel col-span-6 row-span-1 relative">
               <div className="panel-header">
-                <span>FFT RESONANCE VERIFICATION (NATURAL FREQ 2.40 Hz)</span>
-                <span className="text-[10px] text-green-400 font-mono">CORRELATION: 98%</span>
+                <span>LATEST TWIN HYPOTHESIS TEST</span>
+                <span className="text-[10px] text-green-400 font-mono">
+                  {liveEvents[0]?.twinAssessment?.classification || "AWAITING_EVENT"}
+                </span>
               </div>
-              <div className="panel-content relative flex items-center justify-center">
-                <svg viewBox="0 0 400 100" className="w-full h-full" preserveAspectRatio="none">
-                  <path
-                    d="M0,90 Q50,90 80,35 T150,90 Q200,90 230,15 T300,90 Q350,90 380,45 T400,90"
-                    fill="none"
-                    stroke="#00E5FF"
-                    strokeWidth="2.5"
-                    style={{ filter: "drop-shadow(0 0 6px #00E5FF)" }}
-                  />
-                </svg>
-                <div className="absolute top-2 left-[55%] text-xs text-white font-mono flex flex-col items-center bg-slate-900/80 px-2 py-1 rounded border border-cyan-500/40">
-                  <span className="text-cyan-400 font-bold">2.38 Hz PEAK</span>
-                  <span className="text-slate-400 text-[9px]">(STRUCTURAL HARMONIC)</span>
-                </div>
+              <div className="panel-content p-4 font-mono text-xs text-slate-300 space-y-2">
+                <div>Structure: <span className="text-white">{liveEvents[0]?.twinAssessment?.structureName || "None (no_twin)"}</span></div>
+                <div>Tamper Flagged: <span className={liveEvents[0]?.twinAssessment?.tamperDetected ? "text-red-400 font-bold" : "text-green-400"}>{liveEvents[0]?.twinAssessment ? String(Boolean(liveEvents[0].twinAssessment.tamperDetected)) : "—"}</span></div>
+                <div className="text-slate-400">{liveEvents[0]?.twinAssessment?.tamperReason || "Submit verified events to compute spectral hypothesis verdicts."}</div>
               </div>
             </div>
           </div>
@@ -948,38 +1109,53 @@ export default function DisasterCommandCenter() {
         {activeTab === "LEDGER" && (
           <div className="flex-1 p-6 flex flex-col gap-6 overflow-hidden">
             <div className="panel-header border-b-0 flex justify-between items-center">
-              <span className="text-xs tracking-widest text-white/90">HYPERLEDGER FABRIC & SOLIDITY PARAMETRIC INSURANCE CONTRACT</span>
-              <div className="flex items-center gap-2 bg-green-500/10 border border-green-500/30 px-3 py-1 rounded text-xs text-green-400">
-                <CheckCircle2 className="w-3.5 h-3.5" /> GROTH16 ZKP VERIFIER ACTIVE
+              <span className="text-xs tracking-widest text-white/90">MERKLE BATCH ANCHORING & PARAMETRIC TRIGGER LEDGER</span>
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={handleAnchorBatch}
+                  disabled={anchoringBatch}
+                  className="px-3 py-1 rounded bg-cyan-950 border border-cyan-500/40 text-cyan-300 text-xs font-mono hover:bg-cyan-900 cursor-pointer disabled:opacity-50"
+                >
+                  {anchoringBatch ? "ANCHORING..." : "ANCHOR PENDING BATCH"}
+                </button>
+                <div className="flex items-center gap-2 bg-green-500/10 border border-green-500/30 px-3 py-1 rounded text-xs text-green-400">
+                  <CheckCircle2 className="w-3.5 h-3.5" /> GROTH16 BN254 + KECCAK256 MERKLE
+                </div>
               </div>
             </div>
 
             <div className="grid grid-cols-4 gap-4">
               <div className="bg-[#0B1120] border border-slate-800 rounded p-3 font-mono">
-                <div className="text-slate-500 text-[10px] font-bold mb-1">TOTAL ANCHORED EVENTS</div>
-                <div className="text-2xl font-bold text-cyan-400 glow-text-cyan">14,208</div>
+                <div className="text-slate-500 text-[10px] font-bold mb-1">VERIFIED EVENTS</div>
+                <div className="text-2xl font-bold text-cyan-400 glow-text-cyan">{liveEvents.length}</div>
               </div>
               <div className="bg-[#0B1120] border border-slate-800 rounded p-3 font-mono">
-                <div className="text-slate-500 text-[10px] font-bold mb-1">SMART CONTRACT</div>
-                <div className="text-sm font-bold text-white truncate">0xe7f1725E7734CE...</div>
+                <div className="text-slate-500 text-[10px] font-bold mb-1">MERKLE BATCHES</div>
+                <div className="text-2xl font-bold text-white">{merkleBatches.length}</div>
               </div>
               <div className="bg-[#0B1120] border border-slate-800 rounded p-3 font-mono">
-                <div className="text-slate-500 text-[10px] font-bold mb-1">CONSENSUS ALGORITHM</div>
-                <div className="text-sm font-bold text-white">Raft (Crash Fault Tolerant)</div>
+                <div className="text-slate-500 text-[10px] font-bold mb-1">ANCHOR STATUS</div>
+                <div className="text-sm font-bold text-white truncate">
+                  {merkleBatches[0]?.anchorStatus || "NO_BATCH_YET"}
+                </div>
               </div>
               <div className="bg-[#0B1120] border border-slate-800 rounded p-3 font-mono">
-                <div className="text-slate-500 text-[10px] font-bold mb-1">PQC LATTICE SCHEME</div>
-                <div className="text-sm font-bold text-green-400">ML-DSA / Dilithium-5</div>
+                <div className="text-slate-500 text-[10px] font-bold mb-1">LATEST ROOT</div>
+                <div className="text-xs font-bold text-green-400 truncate">
+                  {merkleBatches[0]?.merkleRoot || "—"}
+                </div>
               </div>
             </div>
 
             <div className="flex-1 overflow-auto bg-slate-900/20 border border-slate-800 rounded p-4 font-mono text-xs">
               <div className="space-y-3">
-                {liveEvents.map((evt, idx) => (
-                  <div key={idx} className="bg-[#040914] border border-slate-800 p-3.5 rounded-lg flex gap-4 hover:border-cyan-500/50 transition-colors">
+                {liveEvents.map((evt, idx) => {
+                  const proofResult = verifiedProofs[evt.eventId];
+                  return (
+                  <div key={evt.eventId || idx} className="bg-[#040914] border border-slate-800 p-3.5 rounded-lg flex gap-4 hover:border-cyan-500/50 transition-colors">
                     <div className="shrink-0 flex flex-col items-center justify-center bg-slate-800/40 rounded px-3 min-w-20">
-                      <span className="text-cyan-500 text-[9px] font-bold">BLOCK</span>
-                      <span className="text-white text-base font-bold">#{104052 + idx}</span>
+                      <span className="text-cyan-500 text-[9px] font-bold">BATCH</span>
+                      <span className="text-white text-sm font-bold">{evt.merkleBatchId ? `#${evt.merkleBatchId}` : "PENDING"}</span>
                     </div>
 
                     <div className="flex-1 flex flex-col justify-center">
@@ -987,26 +1163,39 @@ export default function DisasterCommandCenter() {
                         <span className={`px-2 py-0.5 rounded text-[9px] font-bold tracking-wider ${
                           evt.status === "CRITICAL" ? "bg-red-500/20 text-red-400" : "bg-cyan-500/10 text-cyan-400"
                         }`}>
-                          {evt.status === "CRITICAL" ? "PARAMETRIC DISASTER TRIGGER" : "STATE HEARTBEAT"}
+                          {evt.status} · {evt.eventId}
                         </span>
                         <span className="text-slate-500 text-[11px]">{new Date(evt.timestamp).toISOString()}</span>
                       </div>
 
                       <div className="grid grid-cols-2 gap-4 text-[11px]">
                         <div>
-                          <span className="text-slate-500 block">HASH:</span>
-                          <span className="text-slate-300 truncate block">{evt.ledgerHash || `73b6c6a7dcacb1312c65be7142bc62609ba...`}</span>
+                          <span className="text-slate-500 block">EVENT DIGEST (SHA-256):</span>
+                          <span className="text-slate-300 truncate block">{evt.ledgerHash}</span>
                         </div>
                         <div>
-                          <span className="text-slate-500 block">ZKP PROOF:</span>
-                          <span className="text-green-400 flex items-center gap-1">
-                            <Lock className="w-3 h-3" /> VERIFIED (Zero PII Disclosed)
-                          </span>
+                          <span className="text-slate-500 block">MERKLE INCLUSION:</span>
+                          {proofResult ? (
+                            <span className={proofResult.verifiedInBrowser ? "text-green-400 flex items-center gap-1" : "text-amber-400 flex items-center gap-1"}>
+                              <Lock className="w-3 h-3" />
+                              {proofResult.verifiedInBrowser
+                                ? `BROWSER VERIFIED (${proofResult.proof?.length ?? 0} siblings · ${proofResult.anchorStatus})`
+                                : `NOT ANCHORED (${proofResult.anchorStatus})`}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">Leaf: {evt.leafHash ? `${evt.leafHash.slice(0, 18)}...` : "Unbatched"}</span>
+                          )}
                         </div>
                       </div>
                     </div>
 
-                    <div className="shrink-0 flex flex-col justify-center items-end">
+                    <div className="shrink-0 flex flex-col justify-center items-end gap-1.5">
+                      <button
+                        onClick={() => handleVerifyEventProof(evt.eventId)}
+                        className="px-2.5 py-1 rounded bg-emerald-950 border border-emerald-500/40 text-emerald-400 text-[10px] hover:bg-emerald-900 transition-colors cursor-pointer"
+                      >
+                        Verify Merkle Proof
+                      </button>
                       <button
                         onClick={() => generateForensicReport(evt)}
                         className="px-2.5 py-1 rounded bg-cyan-950 border border-cyan-500/40 text-cyan-400 text-[10px] hover:bg-cyan-900 transition-colors cursor-pointer"
@@ -1015,97 +1204,131 @@ export default function DisasterCommandCenter() {
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>
         )}
 
         {/* ------------------------------------------------------------- */}
-        {/* TAB 7: DePIN CITIZEN REWARD TOKENOMICS */}
+        {/* TAB 7: QUALITY-WEIGHTED INCENTIVES & ANTI-GAMING */}
         {/* ------------------------------------------------------------- */}
         {activeTab === "TOKENOMICS" && (
           <div className="flex-1 p-6 flex flex-col gap-6 overflow-hidden">
             <div className="panel-header border-b-0 flex justify-between items-center">
-              <span className="text-xs tracking-widest text-white/90">DePIN CITIZEN REWARD TOKENOMICS (⭐ SCT SENSOR COINS)</span>
-              <div className="text-xs font-mono text-cyan-400">Network Mint Rate: 15 SCT / Hour</div>
+              <span className="text-xs tracking-widest text-white/90">QUALITY-WEIGHTED CONSENSUS INCENTIVES (ATR SETTLEMENT LEDGER)</span>
+              <div className="text-xs font-mono text-cyan-400">
+                Mode: Server-Derived (Attestation × Quorum × Spectral Quality)
+              </div>
             </div>
 
             <div className="grid grid-cols-3 gap-6">
               <div className="bg-[#0B1120] border border-cyan-500/30 rounded-lg p-5 font-mono shadow-[0_0_20px_rgba(0,229,255,0.1)]">
-                <div className="text-slate-400 text-xs font-bold mb-1">TOTAL SCT TOKENS MINTED</div>
+                <div className="text-slate-400 text-xs font-bold mb-1">VERIFIED NET ATR CREDITED</div>
                 <div className="text-3xl font-black text-cyan-400 glow-text-cyan">
-                  {(452109 + liveEvents.length * 15).toLocaleString()} <span className="text-sm font-normal text-slate-400">SCT</span>
+                  {(incentiveSummary?.totals.totalNetAtr ?? 0).toFixed(2)} <span className="text-sm font-normal text-slate-400">ATR</span>
                 </div>
-                <div className="text-[11px] text-green-400 mt-2">▲ 14.2% Growth in Decentralized Sensor Quorum</div>
+                <div className="text-[11px] text-green-400 mt-2">
+                  Rewarded Sensors: {incentiveSummary?.totals.rewardedSensors ?? 0} · Entries: {incentiveSummary?.totals.totalEntries ?? 0}
+                </div>
               </div>
 
               <div className="bg-[#0B1120] border border-slate-800 rounded-lg p-5 font-mono">
-                <div className="text-slate-400 text-xs font-bold mb-1">YOUR EDGE WALLET BALANCE</div>
-                <div className="text-3xl font-black text-amber-400">
-                  {userTokenBalance.toFixed(1)} <span className="text-sm font-normal text-slate-400">SCT</span>
+                <div className="text-slate-400 text-xs font-bold mb-1">SLASHED SPOOF / TAMPER PENALTIES</div>
+                <div className="text-3xl font-black text-red-400">
+                  {(incentiveSummary?.totals.totalPenaltyAtr ?? 0).toFixed(2)} <span className="text-sm font-normal text-slate-400">ATR</span>
                 </div>
-                <div className="text-[11px] text-slate-400 mt-2">Device: CITIZEN_DEVICE_402 (Earned from background sensing)</div>
+                <div className="text-[11px] text-slate-400 mt-2">
+                  Solo alarms & non-physical injections earn 0.00 ATR
+                </div>
               </div>
 
               <div className="bg-[#0B1120] border border-slate-800 rounded-lg p-5 font-mono flex flex-col justify-between">
-                <div>
-                  <div className="text-slate-400 text-xs font-bold mb-1">PARAMETRIC RELIEF CONTRACT</div>
-                  <div className="text-xs text-slate-300">Instant payout upon multi-device quorum consensus</div>
+                <div className="flex items-center justify-between">
+                  <div className="text-slate-400 text-xs font-bold">GAMING RESISTANCE</div>
+                  <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">SIMULATION</span>
                 </div>
-                <button
-                  onClick={() => {
-                    if (!hasClaimedRelief) {
-                      setUserTokenBalance(prev => prev + 500);
-                      setHasClaimedRelief(true);
-                    }
-                  }}
-                  disabled={hasClaimedRelief}
-                  className={`w-full py-2 rounded text-xs font-bold font-mono tracking-wider transition-all cursor-pointer ${
-                    hasClaimedRelief
-                      ? "bg-slate-800 text-slate-500 cursor-not-allowed"
-                      : "bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-[0_0_15px_rgba(16,185,129,0.3)]"
-                  }`}
-                >
-                  {hasClaimedRelief ? "✓ 500 SCT RELIEF DISBURSED" : "CLAIM PARAMETRIC RELIEF (500 SCT)"}
-                </button>
+                <div className="text-sm font-bold text-emerald-400">
+                  {gamingAnalysis
+                    ? gamingAnalysis.allAttacksUnprofitable
+                      ? "ALL SPOOF & COLLUSION STRATEGIES UNPROFITABLE"
+                      : "VULNERABILITY DETECTED"
+                    : "Awaiting gateway analysis"}
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  Evaluates solo spoofing, epoch spam, and k=2..20 single-cell collusion
+                </div>
               </div>
             </div>
 
-            <div className="flex-1 overflow-auto bg-slate-900/20 border border-slate-800 rounded p-4 font-mono text-xs">
-              <h3 className="text-sm font-bold text-white mb-3 tracking-wide">ACTIVE CITIZEN TELEMETRY REWARD LEADERBOARD</h3>
-              <table className="w-full text-left border-collapse">
-                <thead className="bg-[#0B1120] text-slate-400 border-b border-slate-800">
-                  <tr>
-                    <th className="p-3">CITIZEN WALLET ADDRESS</th>
-                    <th className="p-3">UPTIME HOURS</th>
-                    <th className="p-3">SAMPLES CONTRIBUTED</th>
-                    <th className="p-3">REWARD EARNED</th>
-                    <th className="p-3">STATUS</th>
-                  </tr>
-                </thead>
-                <tbody className="text-slate-300">
-                  {[
-                    { addr: "0x8f2a...9b1c (You)", hours: "24.5 hrs", samples: "88,200", sct: `${userTokenBalance.toFixed(1)} SCT`, active: true },
-                    { addr: "0x33e1...44f2", hours: "18.2 hrs", samples: "65,520", sct: "273.0 SCT", active: true },
-                    { addr: "0x11b9...77a8", hours: "14.0 hrs", samples: "50,400", sct: "210.0 SCT", active: true },
-                    { addr: "0x99a4...22c0", hours: "12.8 hrs", samples: "46,080", sct: "192.0 SCT", active: true },
-                    { addr: "0x77d2...88e5", hours: "9.5 hrs", samples: "34,200", sct: "142.5 SCT", active: false }
-                  ].map((row, i) => (
-                    <tr key={i} className="border-b border-slate-800/80 hover:bg-slate-800/40">
-                      <td className="p-3 text-cyan-400 font-bold">{row.addr}</td>
-                      <td className="p-3">{row.hours}</td>
-                      <td className="p-3">{row.samples}</td>
-                      <td className="p-3 text-amber-400 font-bold">{row.sct}</td>
-                      <td className="p-3">
-                        <span className={`text-[10px] px-2 py-0.5 rounded font-bold ${row.active ? "bg-green-500/20 text-green-400" : "bg-slate-800 text-slate-400"}`}>
-                          {row.active ? "ACTIVE SENSING" : "IDLE"}
-                        </span>
-                      </td>
+            <div className="flex-1 overflow-auto bg-slate-900/20 border border-slate-800 rounded p-4 font-mono text-xs space-y-6">
+              <div>
+                <h3 className="text-sm font-bold text-white mb-3 tracking-wide">SERVER-VERIFIED SENSOR CREDIT LEDGER (PSEUDONYMIZED)</h3>
+                <table className="w-full text-left border-collapse">
+                  <thead className="bg-[#0B1120] text-slate-400 border-b border-slate-800">
+                    <tr>
+                      <th className="p-3">SENSOR REF (SALTED)</th>
+                      <th className="p-3">TIER</th>
+                      <th className="p-3">CONFIRMED / TOTAL</th>
+                      <th className="p-3">SLASHED</th>
+                      <th className="p-3">NET ATR</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="text-slate-300">
+                    {(incentiveSummary?.leaderboard?.length ?? 0) === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="p-4 text-slate-500 text-center">
+                          No consensus-confirmed contributions recorded yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      incentiveSummary!.leaderboard.map((row) => (
+                        <tr key={row.sensorRef} className="border-b border-slate-800/80 hover:bg-slate-800/40">
+                          <td className="p-3 text-cyan-400 font-bold">{row.sensorRef}</td>
+                          <td className="p-3">{row.hardwareTier}</td>
+                          <td className="p-3">{row.confirmedSubmissions} / {row.verifiedSubmissions}</td>
+                          <td className="p-3 text-red-400">{row.slashedAtr.toFixed(2)} ATR</td>
+                          <td className="p-3 text-amber-400 font-bold">{row.netBalanceAtr.toFixed(4)} ATR</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {gamingAnalysis && (
+                <div>
+                  <h3 className="text-sm font-bold text-white mb-2 tracking-wide flex items-center gap-2">
+                    <span>ANTI-GAMING STRATEGY PAYOFF TABLE</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">SIMULATION</span>
+                  </h3>
+                  <table className="w-full text-left border-collapse">
+                    <thead className="bg-[#0B1120] text-slate-400 border-b border-slate-800">
+                      <tr>
+                        <th className="p-2">STRATEGY</th>
+                        <th className="p-2">AGENTS</th>
+                        <th className="p-2">REWARD (ATR)</th>
+                        <th className="p-2">NET PROFIT</th>
+                        <th className="p-2">VERDICT</th>
+                      </tr>
+                    </thead>
+                    <tbody className="text-slate-300">
+                      {gamingAnalysis.scenarios.map((s) => (
+                        <tr key={s.strategy} className="border-b border-slate-800/60">
+                          <td className="p-2 text-slate-200">{s.strategy}</td>
+                          <td className="p-2">{s.attackersOrDevices}</td>
+                          <td className="p-2">{s.grossRewardAtr.toFixed(2)}</td>
+                          <td className={`p-2 font-bold ${s.netProfitAtr >= 0 ? "text-emerald-400" : "text-red-400"}`}>
+                            {s.netProfitAtr.toFixed(2)} ATR
+                          </td>
+                          <td className="p-2">{s.verdict}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1115,78 +1338,81 @@ export default function DisasterCommandCenter() {
         {/* ------------------------------------------------------------- */}
         {activeTab === "DRONE VIEW" && (
           <div className="flex-1 p-6 grid grid-cols-12 gap-6 overflow-hidden">
-            {/* LIVE DRONE VIDEO FEED */}
+            {/* SIMULATOR DRONE HOOK PREVIEW */}
             <div className="panel col-span-8 relative shadow-2xl overflow-hidden bg-black flex flex-col">
               <div className="panel-header absolute top-0 w-full z-10 border-b-0 bg-gradient-to-b from-[#0B1120] to-transparent flex justify-between">
                 <span className="text-xs tracking-widest text-cyan-400 font-mono">
-                  🔴 LIVE DRONE HD STREAM | MUNICIPAL RECON SWARM (AERO-V1)
+                  SIMULATOR INTEGRATION | PX4 / GAZEBO MISSION HOOK (NON-PRODUCTION)
                 </span>
-                <span className="text-[10px] bg-red-500/20 text-red-400 border border-red-500/40 px-2 py-0.5 rounded font-mono animate-pulse">
-                  REC 1080P 60FPS
+                <span className="text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded font-mono">
+                  SIMULATION
                 </span>
               </div>
 
-              {/* Simulated HD Feed with Aerial Imagery */}
-              <div className="w-full h-full relative bg-[url('https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?auto=format&fit=crop&q=80')] bg-cover bg-center">
-                <div className="absolute inset-0 bg-cyan-950/20 mix-blend-overlay"></div>
-
-                {/* HUD Crosshairs */}
-                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <div className="w-32 h-32 border border-cyan-400/40 rounded-full relative flex items-center justify-center">
-                    <div className="w-2 h-2 bg-red-500 rounded-full animate-ping"></div>
-                    <div className="absolute w-full h-[1px] bg-cyan-400/30"></div>
-                    <div className="absolute h-full w-[1px] bg-cyan-400/30"></div>
+              <div className="w-full h-full relative bg-[#060c18] flex items-center justify-center">
+                <div className="text-center font-mono space-y-2 px-6">
+                  <div className="text-amber-300 text-xs font-bold">PX4 / GAZEBO SIMULATOR HOOK</div>
+                  <div className="text-slate-400 text-xs">
+                    Live aerial video requires external MAVLink/Gazebo bridge configuration (SIMULATION=true).
                   </div>
                 </div>
 
-                {/* Flight Vector Telemetry */}
-                <div className="absolute bottom-4 left-4 right-4 flex justify-between bg-black/75 p-3 rounded backdrop-blur font-mono text-xs text-cyan-300 border border-cyan-500/30">
-                  <div>ALTITUDE: <span className="text-white">124m AGL</span></div>
-                  <div>SPEED: <span className="text-white">42 km/h</span></div>
-                  <div>BATTERY: <span className="text-green-400">88% (32m rem)</span></div>
+                {/* Simulated Flight Vector Telemetry */}
+                <div className="absolute bottom-4 left-4 right-4 flex justify-between bg-black/75 p-3 rounded backdrop-blur font-mono text-xs text-cyan-300 border border-amber-500/30">
+                  <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">SIMULATION</span>
+                  <div>HOOK STATUS: <span className="text-white">PX4_GAZEBO_HOOK</span></div>
                   <div>TARGET GPS: <span className="text-amber-400">{droneTargetCoords}</span></div>
                 </div>
               </div>
             </div>
 
-            {/* AI DAMAGE ASSESSMENT (VISION-LANGUAGE MODEL) */}
+            {/* IMAGE-REQUIRED GEMINI VISION TRIAGE (ADVISORY ONLY) */}
             <div className="panel col-span-4 flex flex-col font-mono text-xs">
               <div className="panel-header border-b border-slate-800 flex justify-between">
-                <span className="text-xs tracking-widest text-white/90">GEN-AI VISION DAMAGE ASSESSMENT</span>
+                <span className="text-xs tracking-widest text-white/90">VISION TRIAGE (IMAGE REQUIRED)</span>
                 <Sparkles className="w-4 h-4 text-cyan-400" />
               </div>
               <div className="panel-content space-y-4 p-4 overflow-auto">
-                <div className="p-3 bg-slate-900/60 rounded border border-slate-800">
-                  <div className="text-[10px] text-slate-500 uppercase font-bold">Rubble Classification</div>
-                  <div className="text-cyan-400 font-bold mt-0.5">{droneAssessment.rubbleType}</div>
+                <div className="p-3 bg-slate-900/60 rounded border border-cyan-500/30 space-y-2">
+                  <div className="text-[10px] text-cyan-400 font-bold">UPLOAD REAL INSPECTION IMAGE</div>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => handleVisionImageUpload(e.target.files?.[0] ?? null)}
+                    className="block w-full text-[11px] text-slate-300 file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:bg-cyan-900 file:text-cyan-200 cursor-pointer"
+                  />
+                  {visionAnalyzing && <div className="text-cyan-400 text-[11px]">Analyzing uploaded image...</div>}
+                  {visionError && <div className="text-red-400 text-[11px]">{visionError}</div>}
                 </div>
 
-                <div className="p-3 bg-slate-900/60 rounded border border-slate-800">
-                  <div className="text-[10px] text-slate-500 uppercase font-bold">Structural Collapse Pattern</div>
-                  <div className="text-orange-400 font-bold mt-0.5">{droneAssessment.collapsePattern}</div>
-                </div>
-
-                <div className="p-3 bg-slate-900/60 rounded border border-slate-800">
-                  <div className="text-[10px] text-slate-500 uppercase font-bold">Survivability Index</div>
-                  <div className="text-green-400 mt-0.5">{droneAssessment.survivabilityIndex}</div>
-                </div>
-
-                <div className="p-3 bg-red-950/30 rounded border border-red-500/40">
-                  <div className="text-[10px] text-red-400 uppercase font-bold">Machinery Logistics Dispatch</div>
-                  <div className="text-white font-bold mt-0.5">{droneAssessment.logisticsRecommendation}</div>
-                </div>
-
-                <div>
-                  <div className="text-[10px] text-slate-500 uppercase font-bold mb-1.5">Immediate Site Hazards</div>
-                  <div className="space-y-1">
-                    {droneAssessment.hazards.map((h, i) => (
-                      <div key={i} className="flex items-center gap-1.5 text-red-400 text-[11px]">
-                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                        <span>{h}</span>
-                      </div>
-                    ))}
+                {!droneAssessment ? (
+                  <div className="p-3 bg-slate-900/40 rounded border border-slate-800 text-slate-400">
+                    No inspection image uploaded. Vision analysis does not generate synthetic assessments from GPS alone.
                   </div>
-                </div>
+                ) : !droneAssessment.analyzed ? (
+                  <div className="p-3 bg-amber-950/30 rounded border border-amber-500/40 text-amber-300 space-y-1">
+                    <div className="font-bold">AI suggestion, not an executed action</div>
+                    <div>{droneAssessment.message || "Analysis skipped."}</div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="p-2 bg-cyan-950/40 border border-cyan-500/40 rounded text-cyan-300 font-bold">
+                      {droneAssessment.advisoryNotice || "AI suggestion, not an executed action"}
+                    </div>
+                    <div className="p-3 bg-slate-900/60 rounded border border-slate-800">
+                      <div className="text-[10px] text-slate-500 uppercase font-bold">Rubble Classification</div>
+                      <div className="text-cyan-400 font-bold mt-0.5">{droneAssessment.rubbleType}</div>
+                    </div>
+                    <div className="p-3 bg-slate-900/60 rounded border border-slate-800">
+                      <div className="text-[10px] text-slate-500 uppercase font-bold">Structural Collapse Pattern</div>
+                      <div className="text-orange-400 font-bold mt-0.5">{droneAssessment.collapsePattern}</div>
+                    </div>
+                    <div className="p-3 bg-slate-900/60 rounded border border-slate-800">
+                      <div className="text-[10px] text-slate-500 uppercase font-bold">Logistics Suggestion (Advisory)</div>
+                      <div className="text-white font-bold mt-0.5">{droneAssessment.logisticsRecommendation}</div>
+                    </div>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -1202,11 +1428,14 @@ export default function DisasterCommandCenter() {
 
             <div className="absolute inset-0 z-10 p-8 flex flex-col justify-between pointer-events-none">
               <div className="flex justify-between items-start">
-                <div className="bg-black/70 border border-cyan-500/50 p-4 rounded-lg backdrop-blur">
-                  <div className="text-cyan-400 font-mono text-xs mb-1 glow-text-cyan">EVACUATION ROUTING ACTIVE</div>
-                  <div className="text-white text-2xl font-bold">420m to Safe Zone (Alpha)</div>
+                <div className="bg-black/70 border border-amber-500/50 p-4 rounded-lg backdrop-blur">
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="text-cyan-400 font-mono text-xs glow-text-cyan">EVACUATION SIMULATOR OVERLAY</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono">SIMULATION</span>
+                  </div>
+                  <div className="text-white text-2xl font-bold">Simulated Safe Route Preview (420m)</div>
                   <div className="text-slate-300 text-xs mt-2 flex items-center gap-2 font-mono">
-                    <Clock className="w-4 h-4 text-cyan-500" /> ETA: 06:18 (Walking)
+                    <Clock className="w-4 h-4 text-cyan-500" /> Synthetic pedestrian flow preview (non-production)
                   </div>
                 </div>
                 <div className="w-20 h-20 border-2 border-cyan-500/30 rounded-full flex items-center justify-center relative font-mono text-[10px]">
@@ -1256,25 +1485,25 @@ export default function DisasterCommandCenter() {
         {activeTab === "SETTINGS" && (
           <div className="flex-1 p-8 overflow-auto flex flex-col gap-6 font-mono text-xs">
             <h2 className="text-xl font-bold text-white tracking-widest border-b border-slate-800 pb-3">
-              SYSTEM ARCHITECTURE & INTEGRATION STATUS
+              SYSTEM ARCHITECTURE & VERIFIED STACK
             </h2>
             <div className="grid grid-cols-2 gap-6">
               <div className="panel p-5 space-y-4">
-                <h3 className="text-sm font-bold text-cyan-400">NETWORK ENDPOINTS</h3>
+                <h3 className="text-sm font-bold text-cyan-400">ENDPOINTS & TESTNET CONTRACTS</h3>
                 <div className="space-y-2 text-slate-300">
-                  <div>Backend Gateway: <span className="text-white">http://localhost:4000</span></div>
-                  <div>Hardhat Local EVM: <span className="text-white">http://127.0.0.1:8545</span></div>
-                  <div>Parametric Insurance: <span className="text-green-400">0xe7f1725E7734CE288F8367e1Bb143E90bb3F0512</span></div>
-                  <div>ZK-SNARK Verifier: <span className="text-green-400">0x5FbDB2315678afecb367f032d93F642f64180aa3</span></div>
+                  <div>Backend Gateway: <span className="text-white">{gatewayOrigin()}</span></div>
+                  <div>Parametric Trigger: <span className="text-cyan-400">k-of-n ECDSA + ReliefToken Pull-Payment (Testnet Only)</span></div>
+                  <div>Event Anchoring: <span className="text-green-400">Sorted-Pair Keccak-256 MerkleEventAnchor</span></div>
+                  <div>ZK Circuit: <span className="text-green-400">Circom Groth16 BN254 (432 constraints)</span></div>
                 </div>
               </div>
               <div className="panel p-5 space-y-4">
-                <h3 className="text-sm font-bold text-cyan-400">AI & SECURITY SPECIFICATION</h3>
+                <h3 className="text-sm font-bold text-cyan-400">AI & CRYPTOGRAPHIC SPECIFICATION</h3>
                 <div className="space-y-2 text-slate-300">
-                  <div>Edge Model (High): <span className="text-white">CNN-LSTM 250KB (PEER Ground Motion)</span></div>
-                  <div>Edge Model (Low): <span className="text-white">1D-CNN 50KB (Quantized INT8)</span></div>
-                  <div>Post-Quantum Security: <span className="text-green-400">ML-DSA / Dilithium-5 Lattice Cryptography</span></div>
-                  <div>Hardware Attestation: <span className="text-green-400">Android TEE Keystore ECDSA</span></div>
+                  <div>Edge Model (Tiny): <span className="text-white">Int8 MLP 5.48 KB (12 Welch/PCA1 features)</span></div>
+                  <div>Edge Model (Small): <span className="text-white">Int8 Conv1D 12.84 KB (256-sample PCA1 + 32 features)</span></div>
+                  <div>Post-Quantum Signature: <span className="text-green-400">FIPS 204 ML-DSA-65 over RFC 8785 JSON</span></div>
+                  <div>Hardware Attestation: <span className="text-green-400">Android StrongBox / TEE Keystore Certificate Chain</span></div>
                 </div>
               </div>
             </div>
@@ -1282,7 +1511,7 @@ export default function DisasterCommandCenter() {
         )}
 
         {/* ------------------------------------------------------------- */}
-        {/* AGENTIC SWARM MODAL */}
+        {/* ADVISORY AI TRIAGE MODAL */}
         {/* ------------------------------------------------------------- */}
         {showAgenticModal && (
           <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur flex items-center justify-center p-6 animate-in fade-in">
@@ -1290,7 +1519,10 @@ export default function DisasterCommandCenter() {
               <div className="bg-slate-900 px-6 py-4 border-b border-slate-800 flex justify-between items-center">
                 <div className="flex items-center gap-2">
                   <Cpu className="w-5 h-5 text-cyan-400" />
-                  <span className="font-bold text-white tracking-widest text-sm">AUTONOMOUS MULTI-AGENT SWARM DISPATCHER</span>
+                  <span className="font-bold text-white tracking-widest text-sm">ADVISORY AI TRIAGE ASSISTANT</span>
+                  {agenticSimulated && (
+                    <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">SIMULATION</span>
+                  )}
                 </div>
                 <button onClick={() => setShowAgenticModal(false)} className="text-slate-500 hover:text-white">
                   <X className="w-5 h-5" />
@@ -1298,26 +1530,33 @@ export default function DisasterCommandCenter() {
               </div>
 
               <div className="p-6 space-y-4">
-                <div className="text-xs text-slate-400">
-                  Multi-agent coordinator triaging real-time kinetic physics, hospital telemetry, municipal traffic grid, and EVM smart contracts:
+                <div className="p-2.5 bg-amber-950/40 border border-amber-500/40 rounded text-xs text-amber-200 font-bold">
+                  {agenticAdvisoryNotice}
                 </div>
 
-                <div className="space-y-3">
-                  {agenticLogs.map((log, i) => (
-                    <div key={i} className="p-3 bg-slate-900/80 rounded border border-cyan-500/30 text-xs text-cyan-300 flex items-start gap-3">
-                      <Sparkles className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
-                      <span className="leading-relaxed">{log}</span>
-                    </div>
-                  ))}
-                </div>
+                {isDispatchingAgentic ? (
+                  <div className="text-xs text-cyan-400">Evaluating structured telemetry...</div>
+                ) : (
+                  <div className="space-y-3">
+                    {agenticSuggestions.map((s, i) => (
+                      <div key={i} className="p-3 bg-slate-900/80 rounded border border-cyan-500/30 text-xs text-cyan-200 space-y-1">
+                        <div className="flex justify-between font-bold text-cyan-400">
+                          <span>{s.agentRole}</span>
+                          <span>PRIORITY: {s.priority}</span>
+                        </div>
+                        <div className="text-slate-300 leading-relaxed">{s.recommendation}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 <div className="pt-4 flex justify-between items-center border-t border-slate-800">
-                  <span className="text-xs text-slate-500">Autonomous consensus execution without municipal delay.</span>
+                  <span className="text-xs text-slate-400">Operator confirmation required for any action.</span>
                   <button
                     onClick={() => setShowAgenticModal(false)}
                     className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded text-xs font-bold cursor-pointer"
                   >
-                    CLOSE MONITOR
+                    CLOSE
                   </button>
                 </div>
               </div>
@@ -1385,11 +1624,11 @@ export default function DisasterCommandCenter() {
         {/* BOTTOM FOOTER STATUS */}
         <footer className="h-10 border-t border-slate-800 flex justify-between items-center px-6 bg-[#040914] shrink-0 text-[10px] text-slate-500 font-mono tracking-widest z-20">
           <div className="flex gap-6">
-            <span className="flex items-center gap-1.5"><Lock className="w-3 h-3 text-cyan-500" /> ENCRYPTION: AES-256 + ML-DSA PQC</span>
-            <span>NETWORK: DECENTRALIZED DePIN GRID</span>
-            <span className="text-green-500">TAMPER DETECTION: ACTIVE</span>
+            <span className="flex items-center gap-1.5"><Lock className="w-3 h-3 text-cyan-500" /> AUTH: ECDSA + ML-DSA-65 PQC</span>
+            <span>TWIN: RUSTFFT OMA</span>
+            <span className="text-green-500">TAMPER HYPOTHESIS TEST: ACTIVE</span>
           </div>
-          <div>SYSTEM UPTIME: <span className="text-white font-bold">99.98%</span></div>
+          <div>VERIFIED EVENTS: <span className="text-white font-bold">{liveEvents.length}</span></div>
         </footer>
 
       </main>

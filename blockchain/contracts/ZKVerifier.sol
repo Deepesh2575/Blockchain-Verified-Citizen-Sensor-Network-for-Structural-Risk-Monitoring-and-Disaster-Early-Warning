@@ -1,31 +1,82 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.0;
+pragma solidity ^0.8.24;
+
+import {Groth16Verifier} from "./Groth16Verifier.sol";
+import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
+import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 
 /**
- * @title ZKVerifier (Epic 6)
- * @dev Smart Contract that accepts zero-knowledge proofs from the Edge App.
- *      It allows the blockchain to verify that a disaster event occurred
- *      without the Edge App needing to expose PII (Personally Identifiable Information).
+ * @title ZKVerifier
+ * @notice On-chain wrapper around the compiled Groth16 BN254 verifier (circuits/anomaly.circom).
+ *         Proves that an edge device observed metricBps >= thresholdBps bound to a private
+ *         (deviceSecret, nonce) without revealing device identity or exact reading, while
+ *         preventing replay via on-chain nullifier tracking.
  */
-contract ZKVerifier {
-    
-    event ProofVerified(address indexed prover, bytes32 indexed proofHash, uint256 timestamp);
-    
-    mapping(bytes32 => bool) public usedProofs;
+contract ZKVerifier is AccessControl, Pausable {
+    bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
+
+    Groth16Verifier public immutable groth16;
+    mapping(uint256 => bool) public usedNullifiers;
+    mapping(uint256 => bool) public verifiedCommitments;
+
+    event AnomalyZKProofVerified(
+        address indexed submitter,
+        uint256 indexed nullifier,
+        uint256 publicCommitment,
+        uint256 thresholdBps,
+        uint256 timestamp
+    );
+
+    error NullifierAlreadyUsed(uint256 nullifier);
+    error InvalidGroth16Proof();
+
+    constructor(address groth16Address, address admin) {
+        require(groth16Address != address(0), "Invalid Groth16 verifier");
+        require(admin != address(0), "Invalid admin");
+        groth16 = Groth16Verifier(groth16Address);
+        _grantRole(DEFAULT_ADMIN_ROLE, admin);
+        _grantRole(PAUSER_ROLE, admin);
+    }
+
+    function pause() external onlyRole(PAUSER_ROLE) {
+        _pause();
+    }
+
+    function unpause() external onlyRole(PAUSER_ROLE) {
+        _unpause();
+    }
 
     /**
-     * @dev Mockup of a zk-SNARK verifier.
-     * In a real system (like Circom/Groth16), this would take a complex uint256[8] proof array.
+     * @param _pA Groth16 G1 point A
+     * @param _pB Groth16 G2 point B
+     * @param _pC Groth16 G1 point C
+     * @param _pubSignals [thresholdBps, nullifier, publicCommitment]
      */
-    function verifyAnomalyProof(bytes32 _proofHash, bytes32 /* _publicSignalsHash */) external returns (bool) {
-        require(!usedProofs[_proofHash], "Replay Attack: Proof already used");
-        
-        // Mock Verification Logic: Assumes the Gateway has pre-validated the proof structure
-        // In production, inline assembly is used to perform elliptic curve pairings.
-        
-        usedProofs[_proofHash] = true;
-        
-        emit ProofVerified(msg.sender, _proofHash, block.timestamp);
+    function verifyAnomalyProof(
+        uint256[2] calldata _pA,
+        uint256[2][2] calldata _pB,
+        uint256[2] calldata _pC,
+        uint256[3] calldata _pubSignals
+    ) external whenNotPaused returns (bool) {
+        uint256 thresholdBps = _pubSignals[0];
+        uint256 nullifier = _pubSignals[1];
+        uint256 commitment = _pubSignals[2];
+
+        if (usedNullifiers[nullifier]) revert NullifierAlreadyUsed(nullifier);
+
+        bool valid = groth16.verifyProof(_pA, _pB, _pC, _pubSignals);
+        if (!valid) revert InvalidGroth16Proof();
+
+        usedNullifiers[nullifier] = true;
+        verifiedCommitments[commitment] = true;
+
+        emit AnomalyZKProofVerified(
+            msg.sender,
+            nullifier,
+            commitment,
+            thresholdBps,
+            block.timestamp
+        );
         return true;
     }
 }

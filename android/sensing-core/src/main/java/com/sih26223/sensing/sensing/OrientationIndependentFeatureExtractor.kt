@@ -7,39 +7,82 @@ import com.sih26223.sensing.util.MathUtils
 import kotlin.math.abs
 
 /**
- * Computes rotation-invariant features from sensor windows.
- *
- * Orientation independence strategy:
- * - Use vector magnitudes |a|, |ω|, |B| instead of axis components
- * - High-pass gravity removal via successive magnitude differencing (jerk)
- * - Barometer and GPS are inherently orientation-independent
+ * Computes orientation-invariant, timestamp-resampled features from sensor windows:
+ * - Resamples irregular SensorEvent timestamps to a fixed rate via linear interpolation.
+ * - Removes static 3D gravity vector per axis + applies zero-phase [0.4..20 Hz] bandpass.
+ * - Projects 3D dynamic acceleration onto its dominant PCA axis for Welch PSD peak estimation
+ *   (eliminates the 2f frequency doubling caused by rectified |a|-g).
+ * - Gates activity with a low-power STA/LTA detector that auto-resets on quiet baseline.
  */
-class OrientationIndependentFeatureExtractor {
-
+class OrientationIndependentFeatureExtractor(
+    private val targetSampleRateHz: Float = 50f
+) {
     private var lastBaroHpa: Float? = null
     private var lastBaroTimestampMs: Long = 0L
+    private var lastStaLtaTimestampNs: Long = Long.MIN_VALUE
+    private var staLtaDetector = StaLtaDetector(sampleRateHz = targetSampleRateHz)
+
+    var lastPsdResult: WelchPsdResult? = null
+        private set
 
     fun extract(
         buffer: SensorSampleBuffer,
         gnssFix: GnssFix?,
         tier: DeviceTier,
         qualitySnapshot: Map<SensorKind, Float>,
-        enableFft: Boolean
+        enableFft: Boolean,
+        sampleRateHz: Float = targetSampleRateHz
     ): OrientationInvariantFeatures {
-        val accelMag = buffer.peekMagnitudes(SensorKind.ACCELEROMETER, 128)
-        val gyroMag = buffer.peekMagnitudes(SensorKind.GYROSCOPE, 128)
+        val rawSamples = buffer.peekSamples(SensorKind.ACCELEROMETER, 256)
+        val resampled = SignalProcessor.resampleUniform(rawSamples, sampleRateHz)
 
-        val accelMean = MathUtils.mean(accelMag)
-        val accelStd = MathUtils.std(accelMag)
+        var accelMean = 0f
+        var accelStd = 0f
+        var jerkRms = 0f
+        var peakFreqHz = 0f
+        var energyLow = 0f
+        var energyMid = 0f
+        var observedRate = 0f
+        var staState = StaLtaDetector.State(
+            isAwake = staLtaDetector.isAwake,
+            ratio = staLtaDetector.lastRatio,
+            sta = staLtaDetector.lastSta,
+            lta = staLtaDetector.lastLta
+        )
+
+        if (resampled != null) {
+            observedRate = resampled.observedRateHz
+            val inv = SignalProcessor.extractOrientationInvariantSignals(
+                x = resampled.x,
+                y = resampled.y,
+                z = resampled.z,
+                sampleRateHz = resampled.sampleRateHz
+            )
+
+            accelMean = MathUtils.mean(inv.dynamicMagnitude)
+            accelStd = MathUtils.std(inv.dynamicMagnitude)
+            jerkRms = computeJerkRms(inv.dynamicMagnitude, resampled.sampleRateHz)
+
+            // Feed only newly arrived uniform samples into STA/LTA to keep time constants accurate
+            for (i in resampled.timestampsNs.indices) {
+                if (resampled.timestampsNs[i] > lastStaLtaTimestampNs) {
+                    staState = staLtaDetector.update(inv.dynamicMagnitude[i])
+                    lastStaLtaTimestampNs = resampled.timestampsNs[i]
+                }
+            }
+
+            if (enableFft && inv.pcaPrimary.size >= 32) {
+                val psd = SignalProcessor.welchPsd(inv.pcaPrimary, resampled.sampleRateHz)
+                lastPsdResult = psd
+                peakFreqHz = psd.peakFrequencyHz
+                energyLow = psd.bandEnergyLowHz
+                energyMid = psd.bandEnergyMidHz
+            }
+        }
+
+        val gyroMag = buffer.peekMagnitudes(SensorKind.GYROSCOPE, 128)
         val gyroMean = MathUtils.mean(gyroMag)
         val gyroStd = MathUtils.std(gyroMag)
-        val jerkRms = computeJerkRms(accelMag)
-
-        val (energyLow, energyMid) = if (enableFft && accelMag.size >= 64) {
-            bandEnergies(accelMag)
-        } else {
-            0f to 0f
-        }
 
         val baroSample = buffer.latest(SensorKind.BAROMETER)
         val baroHpa = baroSample?.magnitude
@@ -65,17 +108,20 @@ class OrientationIndependentFeatureExtractor {
             gpsAccuracyM = gnssFix?.accuracyM,
             speedMps = gnssFix?.speedMps,
             deviceTier = tier,
-            sensorQualitySnapshot = qualitySnapshot
+            sensorQualitySnapshot = qualitySnapshot,
+            peakFrequencyHz = peakFreqHz,
+            observedSampleRateHz = observedRate,
+            staLtaRatio = staState.ratio,
+            isStaLtaAwake = staState.isAwake
         )
     }
 
-    /** Jerk = d|a|/dt — rotation invariant proxy for impulsive events (quake, impact). */
-    private fun computeJerkRms(accelMagnitudes: FloatArray): Float {
-        if (accelMagnitudes.size < 3) return 0f
+    private fun computeJerkRms(dynamicMag: FloatArray, sampleRateHz: Float): Float {
+        if (dynamicMag.size < 3 || sampleRateHz <= 0f) return 0f
         var sum = 0f
         var count = 0
-        for (i in 1 until accelMagnitudes.size) {
-            val jerk = accelMagnitudes[i] - accelMagnitudes[i - 1]
+        for (i in 1 until dynamicMag.size) {
+            val jerk = (dynamicMag[i] - dynamicMag[i - 1]) * sampleRateHz
             sum += jerk * jerk
             count++
         }
@@ -95,58 +141,32 @@ class OrientationIndependentFeatureExtractor {
         lastBaroTimestampMs = timestampMs
         return delta
     }
-
-    /**
-     * Lightweight DFT energy in 0.5–5 Hz and 5–20 Hz bands for structural vibration.
-     * Intentionally simple — avoids heavy FFT on low-end devices when enableFft=false.
-     */
-    private fun bandEnergies(signal: FloatArray): Pair<Float, Float> {
-        val n = signal.size
-        var low = 0f
-        var mid = 0f
-        val sampleRate = 50f // assumed; sufficient for relative energy comparison
-        for (k in 1 until n / 2) {
-            var re = 0f
-            var im = 0f
-            for (t in signal.indices) {
-                val angle = 2.0 * Math.PI * k * t / n
-                re += (signal[t] * kotlin.math.cos(angle)).toFloat()
-                im += (signal[t] * kotlin.math.sin(angle)).toFloat()
-            }
-            val power = re * re + im * im
-            val freq = k * sampleRate / n
-            when {
-                freq in 0.5f..5f -> low += power
-                freq in 5f..20f -> mid += power
-            }
-        }
-        return low to mid
-    }
 }
 
 /**
- * Lightweight on-device event detector using orientation-invariant thresholds.
- * Thresholds scale by device tier and sensor quality.
+ * On-device event detector gated by STA/LTA wake state and orientation-invariant features.
  */
 class LocalEventDetector {
 
     fun detect(features: OrientationInvariantFeatures): LocalDetection? {
         val quality = features.sensorQualitySnapshot[SensorKind.ACCELEROMETER] ?: 0.5f
-        val jerkThreshold = 2.0f / quality.coerceAtLeast(0.3f)
         val baroDropThreshold = -0.5f // hPa/min — rapid pressure drop
 
-        return when {
-            features.accelJerkRms > jerkThreshold && features.accelMagnitudeStd > 0.5f ->
-                LocalDetection("VIBRATION_ANOMALY", confidence = (features.accelJerkRms / 10f).coerceIn(0f, 1f))
-
-            features.baroDeltaHpaPerMin != null && features.baroDeltaHpaPerMin < baroDropThreshold ->
-                LocalDetection("PRESSURE_DROP", confidence = abs(features.baroDeltaHpaPerMin / 2f).coerceIn(0f, 1f))
-
-            features.vibrationEnergyMidBand > 100f ->
-                LocalDetection("STRUCTURAL_VIBRATION", confidence = 0.6f)
-
-            else -> null
+        if (features.isStaLtaAwake && features.accelMagnitudeStd > 0.35f) {
+            val stdScore = (features.accelMagnitudeStd / 3.5f).coerceIn(0f, 1f)
+            val staScore = ((features.staLtaRatio - 2.0f) / 6.0f).coerceIn(0f, 1f)
+            val conf = ((0.6f * stdScore + 0.4f * staScore) * (0.7f + 0.3f * quality)).coerceIn(0f, 1f)
+            return LocalDetection("VIBRATION_ANOMALY", confidence = conf)
         }
+
+        if (features.baroDeltaHpaPerMin != null && features.baroDeltaHpaPerMin < baroDropThreshold) {
+            return LocalDetection(
+                "PRESSURE_DROP",
+                confidence = abs(features.baroDeltaHpaPerMin / 2f).coerceIn(0f, 1f)
+            )
+        }
+
+        return null
     }
 }
 

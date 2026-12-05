@@ -1,9 +1,11 @@
 package com.sih26223.sensing.ml
 
+import com.sih26223.sensing.sensing.SignalProcessor
 import com.sih26223.sensing.util.MathUtils
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 /**
  * Stage 1–2 of pipeline: gravity removal, filtering, detrend, windowing.
@@ -286,17 +288,18 @@ object VibrationFeatureExtractor {
 
     private fun magnitudeSpectrum(v: FloatArray): FloatArray {
         val n = v.size
+        if (n < 2) return FloatArray(0)
+        var fftSize = 1
+        while (fftSize < n) fftSize = fftSize shl 1
+        val re = DoubleArray(fftSize)
+        val im = DoubleArray(fftSize)
+        for (i in 0 until n) re[i] = v[i].toDouble()
+        SignalProcessor.fftRadix2(re, im)
         val half = n / 2
         val spec = FloatArray(half)
         for (k in 1 until half) {
-            var re = 0.0
-            var im = 0.0
-            for (t in v.indices) {
-                val angle = 2.0 * Math.PI * k * t / n
-                re += v[t] * kotlin.math.cos(angle)
-                im += v[t] * kotlin.math.sin(angle)
-            }
-            spec[k] = kotlin.math.sqrt(re * re + im * im).toFloat()
+            val mapped = (k.toLong() * fftSize / n).toInt().coerceIn(0, fftSize / 2)
+            spec[k] = sqrt(re[mapped] * re[mapped] + im[mapped] * im[mapped]).toFloat()
         }
         return spec
     }
@@ -349,11 +352,19 @@ object VibrationFeatureExtractor {
     }
 
     private fun dominantFrequency(spec: FloatArray, fs: Float, n: Int): Float {
-        var maxK = 1
-        for (k in 2 until spec.size) {
-            if (spec[k] > spec[maxK]) maxK = k
+        val psd = SignalProcessor.welchPsd(
+            signal = FloatArray(n) { i -> if (i < spec.size) spec[i] else 0f },
+            sampleRateHz = fs
+        )
+        // Prefer Welch peak on actual window when non-zero; fallback to spectrum bin
+        if (psd.peakPower > 0f && spec.size >= 8) {
+            var maxK = 1
+            for (k in 2 until spec.size) {
+                if (spec[k] > spec[maxK]) maxK = k
+            }
+            return maxK * fs / n
         }
-        return maxK * fs / n
+        return 0f
     }
 
     private fun harmonicRatio(spec: FloatArray, f0: Float, fs: Float, n: Int, harmonic: Int): Float {

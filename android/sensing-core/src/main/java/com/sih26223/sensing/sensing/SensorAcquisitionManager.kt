@@ -45,13 +45,19 @@ class SensorSampleBuffer(private val maxPerSensor: Int = 512) {
         return q.toList().takeLast(count).map { it.magnitude }.toFloatArray()
     }
 
+    fun peekSamples(kind: SensorKind, count: Int): List<SensorSample> {
+        val q = buffers.getValue(kind)
+        return q.toList().takeLast(count)
+    }
+
     fun latest(kind: SensorKind): SensorSample? = buffers[kind]?.peekLast()
 }
 
 class SensorAcquisitionManager(
     private val sensorManager: SensorManager,
     private val buffer: SensorSampleBuffer,
-    private val availableSensors: Set<SensorKind>
+    private val availableSensors: Set<SensorKind>,
+    private val onSample: ((SensorSample) -> Unit)? = null
 ) {
     private val listeners = mutableMapOf<SensorKind, SensorEventListener>()
 
@@ -79,14 +85,14 @@ class SensorAcquisitionManager(
                     SensorKind.BAROMETER -> event.values[0] // absolute hPa — orientation independent
                     else -> MathUtils.magnitude(event.values)
                 }
-                buffer.push(
-                    SensorSample(
-                        kind = kind,
-                        timestampNs = event.timestamp,
-                        magnitude = magnitude,
-                        raw = event.values.copyOf()
-                    )
+                val sample = SensorSample(
+                    kind = kind,
+                    timestampNs = event.timestamp,
+                    magnitude = magnitude,
+                    raw = event.values.copyOf()
                 )
+                buffer.push(sample)
+                onSample?.invoke(sample)
             }
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }

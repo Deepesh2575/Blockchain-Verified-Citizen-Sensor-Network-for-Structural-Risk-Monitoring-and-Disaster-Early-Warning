@@ -48,7 +48,7 @@ object AnomalyModelSelector {
             useRawWindow = false,
             useSpectrogram = false,
             maxInferenceMs = 5L,
-            scoreThreshold = 0.65f
+            scoreThreshold = 0.58f
         )
         AnomalyModelSize.SMALL -> AnomalyModelConfig(
             size = size,
@@ -60,18 +60,18 @@ object AnomalyModelSelector {
             useRawWindow = true,       // 256-point |a| window as 2nd input (multi-input model)
             useSpectrogram = false,
             maxInferenceMs = 15L,
-            scoreThreshold = 0.55f
+            scoreThreshold = 0.50f
         )
         AnomalyModelSize.MEDIUM -> AnomalyModelConfig(
-            size = size,
-            assetPath = "models/vibration_anomaly_medium_fp16.tflite",
-            windowSamples = 512,       // 10.24 s @ 50 Hz
-            hopSamples = 256,
+            size = AnomalyModelSize.SMALL,
+            assetPath = "models/vibration_anomaly_small_int8.tflite",
+            windowSamples = 256,       // 5.12 s @ 50 Hz
+            hopSamples = 128,
             sampleRateHz = 50f,
-            inputFeatureDim = 64,
+            inputFeatureDim = 32,
             useRawWindow = true,
-            useSpectrogram = true,     // 32×16 log-mel-ish patch
-            maxInferenceMs = 40L,
+            useSpectrogram = false,
+            maxInferenceMs = 15L,
             scoreThreshold = 0.50f
         )
     }

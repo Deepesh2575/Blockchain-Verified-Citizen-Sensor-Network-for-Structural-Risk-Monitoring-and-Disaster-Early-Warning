@@ -1,0 +1,568 @@
+{
+  "sources": {
+    "uci_har": {
+      "url": "https://archive.ics.uci.edu/static/public/240/human+activity+recognition+using+smartphones.zip",
+      "file": "data\\raw\\uci_har.zip",
+      "sha256": "c00b803081a5c797cd5e4b83700a9810b38d53d9d84e01917e090e1fdbc81031",
+      "size_bytes": 61005872,
+      "license": "CC BY 4.0",
+      "citation": "Anguita et al., ESANN 2013"
+    },
+    "uci_machinery": {
+      "url": "https://archive.ics.uci.edu/ml/machine-learning-databases/00611/accelerometer.csv",
+      "file": "data\\raw\\uci_machinery_accelerometer.csv",
+      "sha256": "296a94eaf40643e1188012a4ee37d0b2c397bbc04decd39cfbe9952b8c841674",
+      "size_bytes": 3731094,
+      "license": "CC BY 4.0",
+      "citation": "Sampaio et al., UCI Accelerometer Dataset (00611)"
+    },
+    "livorno_driving": {
+      "url": "https://zenodo.org/api/records/3630484/files/450-Livorno_Urban_Driving_Pothole_detector_TS1_SMARTPHONE_PTHD_IT4.zip/content",
+      "file": "data\\raw\\livorno_driving_450.zip",
+      "sha256": "bd33df882aa090921b644e1df6dae0c3c2f073617864308c1b9ac94011568ee6",
+      "size_bytes": 248681,
+      "license": "CC BY 4.0",
+      "citation": "Zenodo 3630484 Urban Driving Smartphone Accelerometer"
+    },
+    "pabrod_elevator": {
+      "url": "https://raw.githubusercontent.com/PabRod/elevator-tool/master/data/skyscrapper_up.csv",
+      "file": "data\\raw\\pabrod_skyscrapper_up.csv",
+      "sha256": "893d645e07db01dbb846feb790e2d7c5a2be973f7bd0a6806d94fb9a5132bb70",
+      "size_bytes": 127624,
+      "license": "Apache-2.0",
+      "citation": "PabRod/elevator-tool smartphone elevator recording"
+    },
+    "torroja_shm_bridge": {
+      "url": "https://zenodo.org/api/records/23639138/files/crudos_s4_rec1.txt/content",
+      "file": "data\\raw\\torroja_bridge_crudos_s4_rec1.txt",
+      "sha256": "a20ebd8ed47e26da76327f28a3e73032dc36cb848bbb096ee884f3317950e0d7",
+      "size_bytes": 28800118,
+      "license": "CC BY 4.0",
+      "citation": "Ambient vibration records of E. Torroja's bridge, Zenodo 23639138"
+    },
+    "earthscope_seismic": {
+      "service": "https://service.earthscope.org/fdsnws/dataselect/1/query",
+      "license": "EarthScope Open Geophysical Data",
+      "files_count": 64,
+      "files": [
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_AK_K223_quake.npz",
+          "sha256": "5140cd77552e298b3857bcc063fcc92e734e596a7a45ec2a7b8b0c1a936fa039",
+          "label": 1,
+          "group": "station:AK.K223",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_AK_K223_quiet.npz",
+          "sha256": "154fa9e6bfb172b8c92ddea92dac79111c572c5388ebf22514c68fc51dc4bfaf",
+          "label": 0,
+          "group": "station:AK.K223",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8040_quake.npz",
+          "sha256": "bee694e7a6b555e5cc28e7267798a1c0b39d3154a04959f7187942ea8ad4f315",
+          "label": 1,
+          "group": "station:NP.8040",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8040_quiet.npz",
+          "sha256": "cf22949eab65e9cb7609d529b170b793b6ecb1638137911cfe4a0658ac8983a3",
+          "label": 0,
+          "group": "station:NP.8040",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8040_quake.npz",
+          "sha256": "bee694e7a6b555e5cc28e7267798a1c0b39d3154a04959f7187942ea8ad4f315",
+          "label": 1,
+          "group": "station:NP.8040",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8040_quiet.npz",
+          "sha256": "cf22949eab65e9cb7609d529b170b793b6ecb1638137911cfe4a0658ac8983a3",
+          "label": 0,
+          "group": "station:NP.8040",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8040_quake.npz",
+          "sha256": "bee694e7a6b555e5cc28e7267798a1c0b39d3154a04959f7187942ea8ad4f315",
+          "label": 1,
+          "group": "station:NP.8040",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8040_quiet.npz",
+          "sha256": "cf22949eab65e9cb7609d529b170b793b6ecb1638137911cfe4a0658ac8983a3",
+          "label": 0,
+          "group": "station:NP.8040",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8040_quake.npz",
+          "sha256": "bee694e7a6b555e5cc28e7267798a1c0b39d3154a04959f7187942ea8ad4f315",
+          "label": 1,
+          "group": "station:NP.8040",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8040_quiet.npz",
+          "sha256": "cf22949eab65e9cb7609d529b170b793b6ecb1638137911cfe4a0658ac8983a3",
+          "label": 0,
+          "group": "station:NP.8040",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8040_quake.npz",
+          "sha256": "bee694e7a6b555e5cc28e7267798a1c0b39d3154a04959f7187942ea8ad4f315",
+          "label": 1,
+          "group": "station:NP.8040",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8040_quiet.npz",
+          "sha256": "cf22949eab65e9cb7609d529b170b793b6ecb1638137911cfe4a0658ac8983a3",
+          "label": 0,
+          "group": "station:NP.8040",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8040_quake.npz",
+          "sha256": "bee694e7a6b555e5cc28e7267798a1c0b39d3154a04959f7187942ea8ad4f315",
+          "label": 1,
+          "group": "station:NP.8040",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8040_quiet.npz",
+          "sha256": "cf22949eab65e9cb7609d529b170b793b6ecb1638137911cfe4a0658ac8983a3",
+          "label": 0,
+          "group": "station:NP.8040",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8040_quake.npz",
+          "sha256": "bee694e7a6b555e5cc28e7267798a1c0b39d3154a04959f7187942ea8ad4f315",
+          "label": 1,
+          "group": "station:NP.8040",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8040_quiet.npz",
+          "sha256": "cf22949eab65e9cb7609d529b170b793b6ecb1638137911cfe4a0658ac8983a3",
+          "label": 0,
+          "group": "station:NP.8040",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8038_quake.npz",
+          "sha256": "b11a64251d8c3a704f54c8b6541147b08afa90390eb8abdb1f45c3e3edce9ef6",
+          "label": 1,
+          "group": "station:NP.8038",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_AK_K205_quake.npz",
+          "sha256": "588eb1d01f5f2fde31a41e1f926f07aaa89787ea0dc8337da61105a9cddc7205",
+          "label": 1,
+          "group": "station:AK.K205",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_AK_K205_quiet.npz",
+          "sha256": "dbc7b97e88619e92d8ab9e7cff6129189e8f7a573a3942ea1c883626c2402707",
+          "label": 0,
+          "group": "station:AK.K205",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8036_quake.npz",
+          "sha256": "50b9400bf74147e14a013e9c9d82bd95b0d5516425f50339b546fd6dd960d7ed",
+          "label": 1,
+          "group": "station:NP.8036",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_AK_K208_quake.npz",
+          "sha256": "d4bc376b23b0ffa15ed2b6bbd1b4d074d09f20888603072b1157e40eb95cfa56",
+          "label": 1,
+          "group": "station:AK.K208",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_AK_K208_quiet.npz",
+          "sha256": "cdb5aae5010cd4c348c48381c77c695ff3b298cbfbd4a99135b1ad611c95d8cf",
+          "label": 0,
+          "group": "station:AK.K208",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_AK_K204_quake.npz",
+          "sha256": "01b0915dd1525c8241eadab999243e95b0312d47d94884368ef790495dcecb0c",
+          "label": 1,
+          "group": "station:AK.K204",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_AK_K204_quiet.npz",
+          "sha256": "e9c56e518028cc7f8555575f66fd23040dc25c9701c51378a3d322a890f093ef",
+          "label": 0,
+          "group": "station:AK.K204",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8026_quake.npz",
+          "sha256": "45d11810e00cee76c8381c94162ccef94badc1395793564eb3d0029d9c769df8",
+          "label": 1,
+          "group": "station:NP.8026",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8026_quiet.npz",
+          "sha256": "d046fdb73909d15e4d6967a32525a8ed94bf71e504d8fd2744a5218f06837928",
+          "label": 0,
+          "group": "station:NP.8026",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\anchorage_2018_NP_8037_quake.npz",
+          "sha256": "87ff42ba424d782fcc42af9cf27c13cd710cd4afa0f5535d2b115bc6d01d24da",
+          "label": 1,
+          "group": "station:NP.8037",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\ridgecrest_2019_NP_5419_quake.npz",
+          "sha256": "2830d42ea91d50b5713b1a1dbce7dd36f04f9c66db8947c84248ca4763d6062c",
+          "label": 1,
+          "group": "station:NP.5419",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\ridgecrest_2019_CI_Q0072_quake.npz",
+          "sha256": "9a03c6146cb10b94bcee8ca969ea4d125f6604c3655d52f8259ce8b6ddc8eb82",
+          "label": 1,
+          "group": "station:CI.Q0072",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\ridgecrest_2019_CI_LRL_quake.npz",
+          "sha256": "82e326303cceea822165eaf46f495da62ec02fbc03598aad3d773d899c17db15",
+          "label": 1,
+          "group": "station:CI.LRL",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\ridgecrest_2019_CI_LRL_quiet.npz",
+          "sha256": "641c45cf3a21c866c9080a59fa922c55314a0d0b12a54ba3ae79a687119bd855",
+          "label": 0,
+          "group": "station:CI.LRL",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\ridgecrest_2019_CI_LRL_quake.npz",
+          "sha256": "82e326303cceea822165eaf46f495da62ec02fbc03598aad3d773d899c17db15",
+          "label": 1,
+          "group": "station:CI.LRL",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\ridgecrest_2019_CI_LRL_quiet.npz",
+          "sha256": "641c45cf3a21c866c9080a59fa922c55314a0d0b12a54ba3ae79a687119bd855",
+          "label": 0,
+          "group": "station:CI.LRL",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\ridgecrest_2019_CI_MPM_quake.npz",
+          "sha256": "b96480934cf0b048a749df73862ed159ba32059572944a9b45b1787c2e910763",
+          "label": 1,
+          "group": "station:CI.MPM",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\ridgecrest_2019_CI_MPM_quiet.npz",
+          "sha256": "1f68e1f0514bba93acfc8824117cb4e17fa5a02d5df6ad695d3b053322fdb344",
+          "label": 0,
+          "group": "station:CI.MPM",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\ridgecrest_2019_CI_SLA_quake.npz",
+          "sha256": "89f256ec18effba0e3a768e65ae45ed35e08bfad6da4bc5819ca1a9e26f4a981",
+          "label": 1,
+          "group": "station:CI.SLA",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\ridgecrest_2019_CI_SLA_quiet.npz",
+          "sha256": "f9ac6c53f9d0a7d780cc3345a4611c079514879383c4019294902a4778452680",
+          "label": 0,
+          "group": "station:CI.SLA",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\ridgecrest_2019_CI_Q0068_quake.npz",
+          "sha256": "845ba8867151cafa4716e8a906d87d9955a8643e95a345e261e4173aac07fe79",
+          "label": 1,
+          "group": "station:CI.Q0068",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\ridgecrest_2019_CI_CWC_quake.npz",
+          "sha256": "67ccc4562cd6987eaaa2d8f6440e5ea5005f24f5536376d444b7de2caa45e073",
+          "label": 1,
+          "group": "station:CI.CWC",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\ridgecrest_2019_CI_CWC_quiet.npz",
+          "sha256": "301a6b064ab539639d625eb870b9f3fc36ecaf1cb47b795f5ae419490a93ebb3",
+          "label": 0,
+          "group": "station:CI.CWC",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\puerto_rico_2020_PR_MLPR_quake.npz",
+          "sha256": "40fed6c3d58cf4276e46397bb2b1d1c5b400c3a333fcb3e6954b15c9ac79d3d6",
+          "label": 1,
+          "group": "station:PR.MLPR",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\puerto_rico_2020_PR_MLPR_quiet.npz",
+          "sha256": "8127a9d683632fa66965a28ef7e911ea786804e102d627a653cc2219d6bcf75b",
+          "label": 0,
+          "group": "station:PR.MLPR",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\puerto_rico_2020_PR_CRPR_quake.npz",
+          "sha256": "cfa4f4bcc0ed1b67d7359ad6119ccd4b3bfd3a5b39d7c2b2418ee7ea04906c9c",
+          "label": 1,
+          "group": "station:PR.CRPR",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\puerto_rico_2020_PR_CRPR_quiet.npz",
+          "sha256": "7458333b71f9d4eed880a942f4311680309dee8bbfb4e3e8f4f01840ed3ea34a",
+          "label": 0,
+          "group": "station:PR.CRPR",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\puerto_rico_2020_PR_AOPR_quake.npz",
+          "sha256": "015d1d6cc7ce826848d283b87335b54d99cb91afde55d4e067dfe47d1ff8b562",
+          "label": 1,
+          "group": "station:PR.AOPR",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\puerto_rico_2020_PR_AOPR_quiet.npz",
+          "sha256": "b36cca16af84823af5a6d941038931df117605c47ccd0057a3ed09af707e58b5",
+          "label": 0,
+          "group": "station:PR.AOPR",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\puerto_rico_2020_PR_PRSN_quake.npz",
+          "sha256": "ee1ba958e212804bb32beb5aa37f1138ddc81656fe2e333ff66a63dfb507090c",
+          "label": 1,
+          "group": "station:PR.PRSN",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\puerto_rico_2020_PR_PRSN_quiet.npz",
+          "sha256": "c0dce7a53b037db4bbf8f28b96256e464ad217643f242d5e36eb3bbd2bdea97c",
+          "label": 0,
+          "group": "station:PR.PRSN",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\puerto_rico_2020_PR_QBPR_quiet.npz",
+          "sha256": "e0e15903fd6243b59e40588425e4c350c2f732d10d4851bf816e14b1c0827ee2",
+          "label": 0,
+          "group": "station:PR.QBPR",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\puerto_rico_2020_PR_ECPR_quiet.npz",
+          "sha256": "75872e52c2fc9cb236bc0ea283841a993dc80aa230baa9d3ee2c3af04a51b755",
+          "label": 0,
+          "group": "station:PR.ECPR",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\puerto_rico_2020_PR_ROPR_quiet.npz",
+          "sha256": "640d7fe7e3c4158e393d504ed95fcf53d6ce2adb1fcbb04206a75ac5f86ff419",
+          "label": 0,
+          "group": "station:PR.ROPR",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\puerto_rico_2020_PR_EMPR_quake.npz",
+          "sha256": "40c26b3d58fc66508c3157b9735f3b3ad768e6a538b3ceb5bf40e5e40faa4593",
+          "label": 1,
+          "group": "station:PR.EMPR",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\puerto_rico_2020_PR_EMPR_quiet.npz",
+          "sha256": "df87a5df62a638e78887964862db56f3933425586c6dc99b58261e99ca982e4d",
+          "label": 0,
+          "group": "station:PR.EMPR",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\puerto_rico_2020_PR_AGPR_quiet.npz",
+          "sha256": "4540008c27f49c006ae7c355a85e1159f587c0933fc24b270d851c4ccb6eef7b",
+          "label": 0,
+          "group": "station:PR.AGPR",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\puerto_rico_2020_PR_GCPR_quake.npz",
+          "sha256": "a8206887efda8dfcf9291d6b99fcd9787b30a2e3341fa4ae6b0961ebfb692bfa",
+          "label": 1,
+          "group": "station:PR.GCPR",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\puerto_rico_2020_PR_GCPR_quiet.npz",
+          "sha256": "219df590bdded9cc80a63c015823cb8b942bdbb798f8aa5065816f0b59e533fc",
+          "label": 0,
+          "group": "station:PR.GCPR",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\puerto_rico_2020_PR_HUMP_quake.npz",
+          "sha256": "3833f543622f55b6fa4707962132e79bee7c86b359fb724f86871b1c93ed1566",
+          "label": 1,
+          "group": "station:PR.HUMP",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\puerto_rico_2020_PR_HUMP_quiet.npz",
+          "sha256": "85552ca1b41a0805cfcfdff2ae32a879f83607d9084fa9bbe18eda4db8e00ee9",
+          "label": 0,
+          "group": "station:PR.HUMP",
+          "domain": "seismic_quiet"
+        },
+        {
+          "file": "data\\raw\\seismic\\nisqually_2001_UW_MURR_quake.npz",
+          "sha256": "76dc004ed78cffb25a4eb91e530929daf888c6b9ea30fb7c6c5cc633a2c477ea",
+          "label": 1,
+          "group": "station:UW.MURR",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\nisqually_2001_UW_UPS_quake.npz",
+          "sha256": "6d2fe85b7f641c75bafde305d0e4bcbdd40ddfeca7e33ef618b7a70ddfd0d242",
+          "label": 1,
+          "group": "station:UW.UPS",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\nisqually_2001_UW_PCFR_quake.npz",
+          "sha256": "176ff2d7cd8f53e20cca82631182565f535bf9ea2bdcf439fa93a4fd9999921d",
+          "label": 1,
+          "group": "station:UW.PCFR",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\nisqually_2001_UW_KIMR_quake.npz",
+          "sha256": "73cd629a151dec504b79523a2f0342b26223f399489393d4c48f949e46b22766",
+          "label": 1,
+          "group": "station:UW.KIMR",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\nisqually_2001_UW_TBPA_quake.npz",
+          "sha256": "b7c9cfca736b75d2e93ebb44c0dcc7d42d7de0c6c1730199fcadd4f8a1a19912",
+          "label": 1,
+          "group": "station:UW.TBPA",
+          "domain": "seismic_quake"
+        },
+        {
+          "file": "data\\raw\\seismic\\nisqually_2001_UW_PCEP_quake.npz",
+          "sha256": "1ad1c1053a46b3b2c3f7b1b2e3d4999dd86fe2aa3338dc2ace2e65301fe98274",
+          "label": 1,
+          "group": "station:UW.PCEP",
+          "domain": "seismic_quake"
+        }
+      ]
+    }
+  },
+  "counts_by_domain": {
+    "driving": {
+      "windows": 98,
+      "positives": 0,
+      "negatives": 98,
+      "unique_groups": 4
+    },
+    "elevator": {
+      "windows": 13,
+      "positives": 0,
+      "negatives": 13,
+      "unique_groups": 1
+    },
+    "har_idle": {
+      "windows": 360,
+      "positives": 0,
+      "negatives": 360,
+      "unique_groups": 30
+    },
+    "har_stairs_down": {
+      "windows": 360,
+      "positives": 0,
+      "negatives": 360,
+      "unique_groups": 30
+    },
+    "har_stairs_up": {
+      "windows": 360,
+      "positives": 0,
+      "negatives": 360,
+      "unique_groups": 30
+    },
+    "har_walking": {
+      "windows": 360,
+      "positives": 0,
+      "negatives": 360,
+      "unique_groups": 30
+    },
+    "machinery": {
+      "windows": 510,
+      "positives": 0,
+      "negatives": 510,
+      "unique_groups": 3
+    },
+    "seismic_quake": {
+      "windows": 719,
+      "positives": 719,
+      "negatives": 0,
+      "unique_groups": 28
+    },
+    "seismic_quiet": {
+      "windows": 336,
+      "positives": 0,
+      "negatives": 336,
+      "unique_groups": 21
+    },
+    "shm_bridge_ambient": {
+      "windows": 90,
+      "positives": 0,
+      "negatives": 90,
+      "unique_groups": 6
+    }
+  },
+  "processed_dataset": {
+    "file": "data\\processed_dataset.npz",
+    "sha256": "4ba235227fd59ed6bdf43d21d03a8ba6dac6d3fd510718c5045d2cb490a0f8a2",
+    "total_windows": 3206,
+    "positives": 719,
+    "negatives": 2487
+  }
+}

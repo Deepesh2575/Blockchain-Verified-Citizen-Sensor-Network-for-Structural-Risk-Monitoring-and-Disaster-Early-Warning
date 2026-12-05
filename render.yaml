@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: citizen-sensor-gateway
+    runtime: node
+    plan: free
+    rootDir: backend-gateway
+    buildCommand: npm ci
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
+
+  - type: web
+    name: citizen-sensor-dashboard
+    runtime: node
+    plan: free
+    rootDir: my-app
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: NEXT_PUBLIC_GATEWAY_URL
+        fromService:
+          type: web
+          name: citizen-sensor-gateway
+          property: host

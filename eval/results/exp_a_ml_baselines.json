@@ -1,0 +1,69 @@
+{
+  "seed": 42,
+  "split_info": {
+    "method": "StratifiedGroupKFold(n_splits=5)",
+    "train_windows": 1927,
+    "val_windows": 630,
+    "test_windows": 649,
+    "test_positives": 140,
+    "test_negatives": 509
+  },
+  "models": {
+    "tiny_int8": {
+      "roc_auc": 0.965,
+      "pr_auc": 0.9261,
+      "f1": 0.8017,
+      "precision": 0.951,
+      "recall": 0.6929,
+      "false_positive_rate": 0.00982,
+      "false_alarms_per_device_day": 165.77,
+      "threshold": 0.58,
+      "inference_ms_host": 0.0122,
+      "size_kb": 5.48
+    },
+    "small_int8": {
+      "roc_auc": 0.8998,
+      "pr_auc": 0.7034,
+      "f1": 0.3333,
+      "precision": 1.0,
+      "recall": 0.2,
+      "false_positive_rate": 0.0,
+      "false_alarms_per_device_day": 0.0,
+      "threshold": 0.5,
+      "inference_ms_host": 0.0317,
+      "size_kb": 12.84
+    }
+  },
+  "baselines": {
+    "myshake_2016_features": {
+      "roc_auc": 0.8872,
+      "pr_auc": 0.7002,
+      "f1": 0.3275,
+      "precision": 0.9032,
+      "recall": 0.2,
+      "false_positive_rate": 0.00589,
+      "false_alarms_per_device_day": 99.46,
+      "threshold": 0.5
+    },
+    "sta_lta": {
+      "roc_auc": 0.5833,
+      "pr_auc": 0.2398,
+      "f1": 0.2041,
+      "precision": 0.2381,
+      "recall": 0.1786,
+      "false_positive_rate": 0.15717,
+      "false_alarms_per_device_day": 2652.26,
+      "threshold": 0.3
+    },
+    "classical_peak_threshold": {
+      "roc_auc": 0.2807,
+      "pr_auc": 0.1495,
+      "f1": 0.0356,
+      "precision": 0.0258,
+      "recall": 0.0571,
+      "false_positive_rate": 0.59332,
+      "false_alarms_per_device_day": 10012.28,
+      "threshold": 0.54
+    }
+  }
+}

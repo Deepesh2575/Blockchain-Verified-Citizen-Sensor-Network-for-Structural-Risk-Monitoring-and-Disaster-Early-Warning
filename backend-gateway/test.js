@@ -61,10 +61,7 @@ async function runTests() {
             eventId: "real-event-999",
             structureId: "downtown_bridge_01",
             peakFrequencyHz: 2.38,
-            aiAnomalyScore: 0.92,
-            sensorTier: "T1",
-            hasHardwareAttestation: true,
-            mockNearbyDetections: 6
+            aiAnomalyScore: 0.92
         }
     });
 

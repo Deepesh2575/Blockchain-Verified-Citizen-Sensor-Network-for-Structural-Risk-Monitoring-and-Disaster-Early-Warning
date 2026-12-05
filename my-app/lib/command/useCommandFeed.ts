@@ -4,11 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 import { eventsToCommandState } from "./normalize";
 import type { CommandState, VerifiedEvent } from "./types";
-
-function gatewayOrigin() {
-  if (typeof window === "undefined") return "http://localhost:4000";
-  return `http://${window.location.hostname || "localhost"}:4000`;
-}
+import { gatewayAuthHeaders, gatewayOrigin, gatewayToken } from "./gateway";
 
 export function useCommandFeed(liveEvents: VerifiedEvent[]) {
   const [remote, setRemote] = useState<CommandState | null>(null);
@@ -17,12 +13,15 @@ export function useCommandFeed(liveEvents: VerifiedEvent[]) {
 
   useEffect(() => {
     const origin = gatewayOrigin();
+    const token = gatewayToken();
     let socket: Socket | null = null;
     let cancelled = false;
 
     const pull = async () => {
       try {
-        const res = await fetch(`${origin}/api/command-state`);
+        const res = await fetch(`${origin}/api/command-state`, {
+          headers: gatewayAuthHeaders(),
+        });
         if (!res.ok) throw new Error("command-state unavailable");
         const data = (await res.json()) as CommandState;
         if (!cancelled) {
@@ -40,6 +39,7 @@ export function useCommandFeed(liveEvents: VerifiedEvent[]) {
       socket = io(origin, {
         transports: ["websocket", "polling"],
         reconnectionAttempts: 8,
+        ...(token ? { auth: { token } } : {}),
       });
       socket.on("connect", () => {
         setConnected(true);

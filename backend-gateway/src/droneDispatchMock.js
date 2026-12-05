@@ -1,21 +1,42 @@
 /**
- * Mock Drone Dispatch API Integration
+ * Simulator Integration Hook (PX4 / Gazebo / AirSim stub).
+ * Strictly labelled simulation; never executes real physical drone flights or fabricated vision assessments.
  */
-const { analyzeRubble } = require('./genAIVision');
+async function dispatchDrone(event) {
+    const lat = Number(event?.latitude);
+    const lon = Number(event?.longitude);
+    const webhookUrl = process.env.PX4_SIM_WEBHOOK_URL || '';
 
-module.exports.dispatchDrone = async (event) => {
-    const coords = `${event.latitude || '28.6139'}, ${event.longitude || '77.2090'}`;
-    
-    console.log(`\n========================================================`);
-    console.log(`🚁 [DRONE DISPATCH] CRITICAL EVENT CONFIRMED`);
-    console.log(`🚁 Target Coordinates: ${coords}`);
-    console.log(`🚁 Event Hash: ${event.ledgerHash}`);
-    console.log(`🚁 Status: Auto-dispatching Municipal Drone 'Aero-V1' for visual confirmation.`);
-    console.log(`========================================================\n`);
-    
-    // In a real system, this would make an API call to a drone fleet management service
-    // e.g., axios.post('https://api.skydio.com/dispatch', { target: { lat, lng } })
-    
-    // Epic 7: Once drone arrives, trigger GenAI Vision Assessment
-    await analyzeRubble(coords);
+    const mission = {
+        simulation: true,
+        simulator: 'PX4_GAZEBO_HOOK',
+        executedPhysically: false,
+        target: {
+            latitude: Number.isFinite(lat) ? lat : null,
+            longitude: Number.isFinite(lon) ? lon : null,
+            geohash: event?.geohash || null,
+        },
+        eventId: event?.eventId || null,
+        dispatchedAt: new Date().toISOString(),
+        webhookDelivered: false,
+    };
+
+    if (webhookUrl) {
+        try {
+            const resp = await fetch(webhookUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(mission),
+            });
+            mission.webhookDelivered = resp.ok;
+        } catch {
+            mission.webhookDelivered = false;
+        }
+    }
+
+    return mission;
+}
+
+module.exports = {
+    dispatchDrone,
 };

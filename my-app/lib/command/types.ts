@@ -11,7 +11,8 @@ export type RiskFactors = {
 };
 
 export type SensorNode = {
-  deviceId: string;
+  sensorRef: string;
+  geohash?: string | null;
   lat: number;
   lon: number;
   alt?: number;
@@ -33,7 +34,11 @@ export type StructureAsset = {
   kind: string;
   stage: RiskStage;
   score: number;
-  twinConfidence: number;
+  twinConfidence: number | null;
+  twinStatus?: string;
+  estimatedModalFreqHz?: number | null;
+  stiffnessLossPct?: number | null;
+  tamperDetected?: boolean;
   verifiedSensorCount: number;
   lastUpdate: string | null;
   factors?: RiskFactors | null;
@@ -41,10 +46,11 @@ export type StructureAsset = {
 
 export type VerifiedEvent = {
   eventId: string;
-  deviceId: string;
+  sensorRef: string;
+  geohash?: string | null;
   timestamp: string;
   finalRiskScore: string | number;
-  twinCorrelation?: string | number;
+  twinCorrelation?: string | number | null;
   ledgerHash?: string;
   status: RiskStage | string;
   latitude: number;

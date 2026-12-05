@@ -128,6 +128,15 @@ npm run dev
 ```
 *Open `http://localhost:3000` in your web browser.*
 
+### Deploy a Public Demo
+
+The dashboard and gateway can be deployed together on Render:
+1. Push this repository to GitHub.
+2. In Render, choose **New → Blueprint** and connect this repository. Render will use the root `render.yaml` to create the dashboard and gateway services.
+3. Wait for both services to finish deploying, then open the dashboard service URL.
+
+The Blueprint uses Render's free instances, which can sleep when idle and take a short time to wake up. Gateway events are stored in memory and are lost when the service restarts; this setup is for demos, not production emergency monitoring. Gemini-powered responses are optional and use simulated responses unless `GEMINI_API_KEY` is configured on the dashboard service.
+
 ### 3. Run the Mobile Sensor App
 1. Open the `/android` directory in Android Studio.
 2. Click **Sync Project with Gradle Files**.

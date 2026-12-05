@@ -108,7 +108,11 @@ data class OrientationInvariantFeatures(
     val gpsAccuracyM: Float?,
     val speedMps: Float?,
     val deviceTier: DeviceTier,
-    val sensorQualitySnapshot: Map<SensorKind, Float>
+    val sensorQualitySnapshot: Map<SensorKind, Float>,
+    val peakFrequencyHz: Float = 0f,
+    val observedSampleRateHz: Float = 0f,
+    val staLtaRatio: Float = 0f,
+    val isStaLtaAwake: Boolean = false
 )
 
 data class ObservationEvent(

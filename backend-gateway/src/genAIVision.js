@@ -1,69 +1,110 @@
-/**
- * Epic 7: Generative AI Damage Assessment (Vision)
- * Simulates passing a drone's live camera feed to a Vision-Language Model 
- * (like Gemini 1.5 Pro) to automatically categorize rubble and suggest heavy machinery.
- */
-
 const { GoogleGenAI } = require('@google/genai');
+const { z } = require('zod');
 
-module.exports.analyzeRubble = async (gpsCoordinates) => {
-    console.log(`[GenAI Vision] Drone arrived at ${gpsCoordinates}. Taking high-res aerial photographs...`);
-    console.log(`[GenAI Vision] Sending images to Multimodal LLM (Gemini 2.5 Pro) for structural analysis...`);
-    
-    // Initialize the API with fallback to mock if no key is provided
+const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MIN_IMAGE_BYTES = 64;
+
+const VisionAssessmentSchema = z
+    .object({
+        rubbleType: z.string().min(2).max(200),
+        collapsePattern: z.string().min(2).max(200),
+        survivabilityIndex: z.string().min(2).max(200),
+        logisticsRecommendation: z.string().min(2).max(320),
+        hazards: z.array(z.string().min(2).max(160)).max(12),
+    })
+    .strict();
+
+/**
+ * Multimodal structural rubble triage requiring a genuine uploaded image.
+ * Never fabricates collapse descriptions from GPS coordinates alone.
+ */
+async function analyzeRubble({ imageBase64, mimeType, coordinates = null } = {}) {
+    if (typeof imageBase64 !== 'string' || typeof mimeType !== 'string' || !ALLOWED_MIME_TYPES.has(mimeType)) {
+        return {
+            analyzed: false,
+            executed: false,
+            advisoryNotice: 'AI suggestion, not an executed action',
+            reason: 'NO_IMAGE_PROVIDED',
+            message: 'Upload a real inspection image (image/jpeg, image/png, or image/webp) to run vision analysis.',
+        };
+    }
+
+    const stripped = imageBase64.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '').trim();
+    const rawBuf = Buffer.from(stripped, 'base64');
+    if (rawBuf.length < MIN_IMAGE_BYTES || rawBuf.length > MAX_IMAGE_BYTES) {
+        return {
+            analyzed: false,
+            executed: false,
+            advisoryNotice: 'AI suggestion, not an executed action',
+            reason: 'INVALID_IMAGE_SIZE',
+            message: `Decoded image must be between ${MIN_IMAGE_BYTES} bytes and 5 MB.`,
+        };
+    }
+
     if (!process.env.GEMINI_API_KEY) {
-        console.warn(`[GenAI Vision] ⚠️ GEMINI_API_KEY not found in environment. Falling back to simulated analysis.`);
-        return getMockAnalysis();
+        return {
+            analyzed: false,
+            simulation: true,
+            executed: false,
+            advisoryNotice: 'AI suggestion, not an executed action',
+            reason: 'GEMINI_API_KEY_NOT_CONFIGURED',
+            message: 'Image validated cleanly, but GEMINI_API_KEY is not configured for live multimodal inference.',
+            imageBytes: rawBuf.length,
+            mimeType,
+        };
     }
 
-    try {
-        const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-        
-        const systemPrompt = `You are an expert structural engineer and disaster response AI. 
-Analyze the provided scene of a collapsed building and output a JSON object with the following fields:
-- rubbleType (string): The primary construction materials visible (e.g. Reinforced Concrete).
-- collapsePattern (string): The structural collapse type (e.g. Pancake, V-shape, Lean-to).
-- survivabilityIndex (string): A short assessment of potential air pockets or survival zones.
-- logisticsRecommendation (string): Specific heavy machinery needed for this exact rubble type.
-- hazards (array of strings): Any immediate hazards visible (e.g. exposed rebar, fires, flooding, unstable pillars).`;
+    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+    const coordNote =
+        coordinates && Number.isFinite(Number(coordinates.latitude)) && Number.isFinite(Number(coordinates.longitude))
+            ? `Coordinates: (${Number(coordinates.latitude).toFixed(4)}, ${Number(coordinates.longitude).toFixed(4)}).`
+            : '';
 
-        // Since we don't have a real drone image, we'll prompt the model to simulate an assessment based on the location.
-        // In a real system, you would pass `parts: [{inlineData: {data: base64img, mimeType: "image/jpeg"}}]`.
-        const userPrompt = `A massive seismic event just occurred near coordinates ${gpsCoordinates}. We've dispatched a drone. Generate a realistic and highly detailed visual assessment of a severely collapsed modern highway overpass at this location.`;
+    const systemPrompt = `You are a structural engineering triage assistant analyzing an uploaded inspection photo.
+${coordNote}
+Strictly output a JSON object matching:
+{
+  "rubbleType": string,
+  "collapsePattern": string,
+  "survivabilityIndex": string,
+  "logisticsRecommendation": string (advisory wording only — do not claim equipment was dispatched),
+  "hazards": string[]
+}
+If the image does not show structural damage or rubble, state that honestly in each field.`;
 
-        const response = await ai.models.generateContent({
-            model: 'gemini-2.5-pro',
-            contents: [
-                { role: 'user', parts: [{ text: systemPrompt + "\\n\\n" + userPrompt }] }
-            ],
-            config: {
-                responseMimeType: "application/json",
-            }
-        });
+    const response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: [
+            {
+                role: 'user',
+                parts: [
+                    { text: systemPrompt },
+                    { inlineData: { data: stripped, mimeType } },
+                ],
+            },
+        ],
+        config: {
+            responseMimeType: 'application/json',
+        },
+    });
 
-        const result = JSON.parse(response.text);
+    const parsedJson = JSON.parse(response.text || '{}');
+    const validated = VisionAssessmentSchema.parse(parsedJson);
 
-        console.log(`\n========================================================`);
-        console.log(`🧠 [GenAI Vision] LIVE ANALYSIS COMPLETE (Powered by Gemini)`);
-        console.log(`🧠 Rubble Type: ${result.rubbleType}`);
-        console.log(`🧠 Collapse Pattern: ${result.collapsePattern}`);
-        console.log(`🧠 Hazards: ${result.hazards?.join(', ') || 'None identified'}`);
-        console.log(`🧠 LOGISTICS: ${result.logisticsRecommendation}`);
-        console.log(`========================================================\n`);
-
-        return result;
-    } catch (e) {
-        console.error(`[GenAI Vision] ❌ Error calling Gemini API:`, e.message);
-        return getMockAnalysis();
-    }
-};
-
-function getMockAnalysis() {
     return {
-        rubbleType: "Reinforced Concrete with High Tensile Steel Rebar",
-        collapsePattern: "Pancake Collapse (Severe)",
-        survivabilityIndex: "Moderate (Air pockets likely in eastern quadrant)",
-        logisticsRecommendation: "DISPATCH 50-Ton Crawler Crane AND Hydraulic Concrete Crushers.",
-        hazards: ["Exposed high-voltage power lines", "Unstable load-bearing pillar on North face"]
+        analyzed: true,
+        simulation: false,
+        executed: false,
+        advisoryNotice: 'AI suggestion, not an executed action',
+        imageBytes: rawBuf.length,
+        mimeType,
+        ...validated,
     };
 }
+
+module.exports = {
+    analyzeRubble,
+    VisionAssessmentSchema,
+    ALLOWED_MIME_TYPES,
+};

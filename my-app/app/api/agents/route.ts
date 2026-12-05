@@ -1,61 +1,102 @@
-import { NextResponse } from 'next/server';
-import { GoogleGenAI } from '@google/genai';
+import { NextResponse } from "next/server";
+import { GoogleGenAI } from "@google/genai";
+import {
+  ADVISORY_NOTICE,
+  sanitizeStructuredTelemetry,
+  validateAgentSuggestions,
+  type AdvisoryAgentSuggestion,
+} from "@/lib/llmValidation";
+
+function buildDeterministicAdvisoryFallback(ctx: ReturnType<typeof sanitizeStructuredTelemetry>): AdvisoryAgentSuggestion[] {
+  const highRisk = ctx.finalRiskScore >= 0.75 || ctx.status === "CRITICAL";
+  const priority = highRisk ? "CRITICAL" : ctx.finalRiskScore >= 0.45 ? "HIGH" : "LOW";
+  const area = ctx.structureId || (ctx.latitude !== null ? `sector (${ctx.latitude.toFixed(3)}, ${ctx.longitude?.toFixed(3)})` : "unlocalized zone");
+
+  return [
+    {
+      agentRole: "Structural_Inspection",
+      priority,
+      recommendation: ctx.tamperDetected
+        ? `Verify actuator integrity at ${area}; spectral hypothesis test flagged non-physical injection.`
+        : `Queue structural engineering review for ${area} (risk ${(ctx.finalRiskScore * 100).toFixed(0)}%, attested peers=${ctx.distinctAttestedDevices}).`,
+      advisoryOnly: true,
+    },
+    {
+      agentRole: "Traffic_Routing",
+      priority: highRisk ? "HIGH" : "LOW",
+      recommendation: `Prepare contingency traffic diversion checklist near ${area} pending human operator confirmation.`,
+      advisoryOnly: true,
+    },
+    {
+      agentRole: "Medical_Triage",
+      priority: highRisk ? "HIGH" : "LOW",
+      recommendation: `Notify standby hospital desk of advisory risk status (${ctx.status}) without reserving beds automatically.`,
+      advisoryOnly: true,
+    },
+    {
+      agentRole: "Insurance_Ops",
+      priority: highRisk ? "MEDIUM" : "LOW",
+      recommendation: `Assemble Merkle proof bundle and multi-oracle threshold checklist before any on-chain trigger submission.`,
+      advisoryOnly: true,
+    },
+  ];
+}
 
 export async function POST(request: Request) {
   try {
-    const { eventData } = await request.json();
-    
-    // Check if key is available
+    const body = await request.json();
+    const ctx = sanitizeStructuredTelemetry(body?.eventData);
+
     if (!process.env.GEMINI_API_KEY) {
       return NextResponse.json({
-        actions: [
-          "[Agent-1: Medical] Querying City Hospital ICU capacity... [OK] 42 beds reserved.",
-          "[Agent-2: Traffic] Interfacing with Municipal Grid API... [OK] Re-routing traffic 5km away.",
-          "[Agent-3: Insurance] Compiling evidence for Parametric Contract... [OK] Tx 0x8f2a submitted.",
-          "[Agent-4: Drone Ops] Launching inspection swarm to GPS coordinates... [OK] Airborne (ETA 4m)."
-        ]
+        configured: false,
+        simulation: true,
+        executed: false,
+        advisoryNotice: ADVISORY_NOTICE,
+        structuredInput: ctx,
+        suggestions: buildDeterministicAdvisoryFallback(ctx),
       });
     }
 
     const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-    
-    const prompt = `You are the master coordinator AI for a disaster response system.
-A structural anomaly or collapse has been detected with the following data:
-Location: ${eventData?.latitude}, ${eventData?.longitude}
-Risk Score: ${eventData?.finalRiskScore}
-Local Devices: ${eventData?.localDeviceCount}
+    const prompt = `You are a strictly advisory emergency triage assistant.
+Structured verified telemetry summary (numeric/enum fields only, zero raw device strings):
+${JSON.stringify(ctx)}
 
-Generate a short array of 4 distinct autonomous agent actions that are currently taking place in real-time. 
-Format each string precisely like: "[Agent-<ID>: <Department>] <Action>... [<Status>] <Detail>"
-
-Output ONLY a JSON array of 4 strings. No markdown formatting, just the raw JSON array.
-Example:
-[
-  "[Agent-1: Medical] Querying City Hospital ICU capacity... [OK] 42 beds reserved.",
-  "[Agent-2: Fire] Dispatching HAZMAT unit to sector 7... [IN TRANSIT] ETA 2m.",
-  ...
-]`;
+Produce a JSON array of up to 4 advisory suggestions. Do NOT claim that hospital beds were reserved, transactions were submitted, SMS broadcasts were sent, or barriers were moved.
+Every item must strictly match:
+{
+  "agentRole": "Medical_Triage" | "Traffic_Routing" | "Structural_Inspection" | "Insurance_Ops",
+  "priority": "LOW" | "MEDIUM" | "HIGH" | "CRITICAL",
+  "recommendation": string (max 240 chars, advisory wording only)
+}`;
 
     const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: prompt,
+      model: "gemini-2.5-flash",
+      contents: prompt,
+      config: { responseMimeType: "application/json" },
     });
-    
-    let text = response.text || "[]";
-    // Clean up potential markdown formatting
-    text = text.replace(/```json/g, '').replace(/```/g, '').trim();
-    
-    const actions = JSON.parse(text);
 
-    return NextResponse.json({ actions });
-  } catch (error: any) {
-    console.error("Error generating agent actions:", error);
+    const parsedJson = JSON.parse(response.text || "[]");
+    const suggestions = validateAgentSuggestions(parsedJson);
+
     return NextResponse.json({
-        actions: [
-          "[Agent-System: Error] Failed to connect to Gemini API. Reverting to manual dispatch.",
-          "[Agent-1: Medical] Standby...",
-          "[Agent-2: Traffic] Standby..."
-        ]
-      }, { status: 500 });
+      configured: true,
+      simulation: false,
+      executed: false,
+      advisoryNotice: ADVISORY_NOTICE,
+      structuredInput: ctx,
+      suggestions,
+    });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "Validation error";
+    return NextResponse.json(
+      {
+        error: `ADVISORY_GENERATION_FAILED: ${message}`,
+        executed: false,
+        advisoryNotice: ADVISORY_NOTICE,
+      },
+      { status: 400 }
+    );
   }
 }
