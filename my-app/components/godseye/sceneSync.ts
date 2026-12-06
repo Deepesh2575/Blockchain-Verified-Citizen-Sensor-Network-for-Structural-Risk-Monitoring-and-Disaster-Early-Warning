@@ -44,12 +44,16 @@ function addSatellites(Cesium: CesiumNS, viewer: import("cesium").Viewer) {
   for (let i = 0; i < 6; i++) {
     viewer.entities.add({
       id: `sat:${i}`,
-      position: new Cesium.CallbackProperty((time) => {
-        const t = Cesium.JulianDate.toDate(time || Cesium.JulianDate.now()).getTime() / 1000;
-        const lon = ((t * 8 + i * 60) % 360) - 180;
-        const lat = Math.sin(t / 40 + i) * 42;
-        return Cesium.Cartesian3.fromDegrees(lon, lat, 560000);
-      }, false) as unknown as import("cesium").PositionProperty,
+      position: new Cesium.CallbackPositionProperty(
+        (time, result) => {
+          const t = Cesium.JulianDate.toDate(time || Cesium.JulianDate.now()).getTime() / 1000;
+          const lon = ((t * 8 + i * 60) % 360) - 180;
+          const lat = Math.sin(t / 40 + i) * 42;
+          return Cesium.Cartesian3.fromDegrees(lon, lat, 560000, Cesium.Ellipsoid.WGS84, result);
+        },
+        false,
+        Cesium.ReferenceFrame.FIXED,
+      ),
       point: {
         pixelSize: 7,
         color: Cesium.Color.fromCssColorString("#7dd3fc"),

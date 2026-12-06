@@ -6,6 +6,8 @@
   "scripts": {
     "start": "node src/server.js",
     "simulate:mesh": "node src/meshSimulator.js",
+    "backup": "node scripts/backup-sqlite.js",
+    "restore": "node scripts/restore-sqlite.js",
     "test": "node --test test/*.test.js"
   },
   "keywords": [],

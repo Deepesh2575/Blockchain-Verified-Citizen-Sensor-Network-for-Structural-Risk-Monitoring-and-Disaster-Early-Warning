@@ -1,6 +1,7 @@
 const http = require('http');
 const fs = require('fs');
 const crypto = require('crypto');
+const os = require('os');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -29,6 +30,7 @@ const {
     computeContributionReward,
     runIncentiveGamingAnalysis,
 } = require('./incentiveEngine');
+const { escalateRiskAlert } = require('./alertEscalation');
 
 const ML_DSA_65_PUBLIC_KEY_BYTES = 1952;
 const ML_DSA_65_SIGNATURE_BYTES = 3309;
@@ -161,6 +163,15 @@ function createGatewayApp(options = {}) {
     const dbPath = options.dbPath ?? process.env.SQLITE_DB_PATH ?? './data/gateway.db';
     const store = new GatewayStore(dbPath, { maxStoredEvents });
 
+    const startedAtMs = nowFn();
+    const httpMetrics = {
+        requests: 0,
+        errors: 0,
+        ingestRequests: 0,
+        ingestFailures: 0,
+        totalLatencyMs: 0,
+    };
+
     // Per-device sliding-window rate limiter
     const deviceRequestWindows = new Map();
     function checkRateLimit(deviceId, nowMs) {
@@ -215,6 +226,19 @@ function createGatewayApp(options = {}) {
 
     app.use(helmet({ contentSecurityPolicy: false }));
     app.use(cors({ origin: corsOriginCheck }));
+    app.use((req, res, next) => {
+        const requestStartedAt = nowFn();
+        httpMetrics.requests += 1;
+        if (req.path === '/api/ingest') httpMetrics.ingestRequests += 1;
+        res.on('finish', () => {
+            httpMetrics.totalLatencyMs += nowFn() - requestStartedAt;
+            if (res.statusCode >= 400) {
+                httpMetrics.errors += 1;
+                if (req.path === '/api/ingest') httpMetrics.ingestFailures += 1;
+            }
+        });
+        next();
+    });
     const defaultJsonParser = express.json({ limit: maxBodyBytes });
     const visionJsonParser = express.json({ limit: '7mb' });
     app.use((req, res, next) => {
@@ -253,10 +277,45 @@ function createGatewayApp(options = {}) {
     }
 
     app.get('/api/health', (req, res) => {
-        res.json({
-            status: 'ok',
+        let storedEvents = 0;
+        let databaseReady = true;
+        try {
+            storedEvents = store.countEvents();
+        } catch {
+            databaseReady = false;
+        }
+        res.status(databaseReady ? 200 : 503).json({
+            status: databaseReady ? 'ok' : 'unavailable',
             simulation: simulationEnabled,
+            databaseReady,
+            uptimeSeconds: Math.floor((nowFn() - startedAtMs) / 1000),
+            storedEvents,
+        });
+    });
+
+    app.get('/api/metrics', requireReadAuth, (req, res) => {
+        const memory = process.memoryUsage();
+        const load = os.loadavg();
+        const uptimeMs = nowFn() - startedAtMs;
+        res.json({
+            uptimeSeconds: Math.floor(uptimeMs / 1000),
+            processMemoryBytes: {
+                rss: memory.rss,
+                heapUsed: memory.heapUsed,
+                heapTotal: memory.heapTotal,
+            },
+            systemLoad1m: load[0],
+            systemLoad5m: load[1],
+            systemLoad15m: load[2],
+            httpRequestsTotal: httpMetrics.requests,
+            httpErrorsTotal: httpMetrics.errors,
+            ingestRequestsTotal: httpMetrics.ingestRequests,
+            ingestFailuresTotal: httpMetrics.ingestFailures,
+            averageRequestLatencyMs: httpMetrics.requests
+                ? Number((httpMetrics.totalLatencyMs / httpMetrics.requests).toFixed(2))
+                : 0,
             storedEvents: store.countEvents(),
+            timestampMs: nowFn(),
         });
     });
 
@@ -643,6 +702,10 @@ function createGatewayApp(options = {}) {
 
         io.emit('event:verified', publicEvent);
         io.emit('command:state', buildCommandState(store.getPublicEvents(250)));
+
+        void escalateRiskAlert(publicEvent).catch((err) => {
+            console.error('[alert-escalation]', err instanceof Error ? err.message : err);
+        });
 
         if (simulationEnabled && riskScore > 0.9 && twinCorrelation !== null && twinCorrelation > 0.8 && !twinAssessment.tamperDetected) {
             const { dispatchDrone } = require('./droneDispatchMock');

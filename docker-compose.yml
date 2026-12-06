@@ -15,8 +15,19 @@ services:
       BLOCKCHAIN_RPC_URL: "${BLOCKCHAIN_RPC_URL:-}"
       MERKLE_ANCHOR_ADDRESS: "${MERKLE_ANCHOR_ADDRESS:-}"
       PARAMETRIC_INSURANCE_ADDRESS: "${PARAMETRIC_INSURANCE_ADDRESS:-}"
+      ALERT_ESCALATION_WEBHOOK_URL: "${ALERT_ESCALATION_WEBHOOK_URL:-}"
+      ALERT_ESCALATION_BEARER_TOKEN: "${ALERT_ESCALATION_BEARER_TOKEN:-}"
+      ALERT_ESCALATION_MIN_RISK: "${ALERT_ESCALATION_MIN_RISK:-0.85}"
+      ALERT_ESCALATION_COOLDOWN_MS: "${ALERT_ESCALATION_COOLDOWN_MS:-300000}"
+      SQLITE_BACKUP_DIR: "/app/data/backups"
     volumes:
       - gateway_data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:4000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
 
   eval:
     build:

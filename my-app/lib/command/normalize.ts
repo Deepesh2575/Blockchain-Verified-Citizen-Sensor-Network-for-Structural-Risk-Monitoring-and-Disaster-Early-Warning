@@ -94,7 +94,7 @@ export function eventsToCommandState(events: VerifiedEvent[]): CommandState {
   }
 
   return {
-    generatedAt: new Date().toISOString(),
+    generatedAt: latest.length > 0 ? latest[latest.length - 1].timestamp : "",
     sensors: Array.from(sensors.values()),
     structures,
     events: latest.map((evt) => ({

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef, useMemo, useSyncExternalStore } from "react";
 import dynamic from "next/dynamic";
 import {
   Shield,
@@ -35,6 +35,7 @@ import {
   ExternalLink
 } from "lucide-react";
 import Map, { Marker } from "react-map-gl/maplibre";
+import type { StyleSpecification } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { OrbitControls, Box, Grid, Line } from "@react-three/drei";
@@ -53,6 +54,16 @@ import { gatewayAuthHeaders, gatewayOrigin } from "@/lib/command/gateway";
 import { fetchAndVerifyEventProof, type MerkleProofBundle } from "@/lib/merkleVerify";
 import type { GlobeSelection } from "@/components/godseye/CesiumGlobe";
 import { DEFAULT_LAYERS, type LayerId } from "@/lib/command/types";
+import { CARTO_DARK_STYLE_URL, OFFLINE_DARK_MAP_STYLE } from "@/lib/command/mapStyle";
+
+const emptySubscribe = () => () => {};
+function useIsHydrated() {
+  return useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false,
+  );
+}
 
 // Dynamic import of Cesium 3D Globe with SSR disabled
 const CesiumGlobe = dynamic(() => import("@/components/godseye/CesiumGlobe"), {
@@ -153,10 +164,14 @@ function BridgeModel({ hasCriticalEvent, riskScore }: { hasCriticalEvent: boolea
 // MAIN DISASTER COMMAND CENTER
 // ----------------------------------------------------------------------
 export default function DisasterCommandCenter() {
+  const isHydrated = useIsHydrated();
   const [activeTab, setActiveTab] = useState("OVERVIEW");
   const [liveEvents, setLiveEvents] = useState<EventPayload[]>([]);
   const [selectedGlobeItem, setSelectedGlobeItem] = useState<GlobeSelection>(null);
   const [globeLayers, setGlobeLayers] = useState<Record<LayerId, boolean>>(DEFAULT_LAYERS);
+  const [meshMapStyle, setMeshMapStyle] = useState<StyleSpecification>(OFFLINE_DARK_MAP_STYLE);
+  const [meshBasemapMode, setMeshBasemapMode] = useState<"offline" | "carto">("offline");
+  const cartoAttemptedRef = useRef(false);
 
   // Vocal AI State
   const [isListening, setIsListening] = useState(false);
@@ -378,6 +393,39 @@ export default function DisasterCommandCenter() {
       return () => clearTimeout(timer);
     }
   }, [voiceToast]);
+
+  // Load Carto Dark Matter basemap with silent fallback to offline tactical grid
+  useEffect(() => {
+    if (activeTab !== "NETWORK" || cartoAttemptedRef.current) return;
+
+    let unmounted = false;
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 5000);
+
+    (async () => {
+      try {
+        const res = await fetch(CARTO_DARK_STYLE_URL, { signal: controller.signal });
+        if (!unmounted) cartoAttemptedRef.current = true;
+        if (!res.ok) return;
+        const style = (await res.json()) as StyleSpecification;
+        if (!unmounted && style && style.version === 8) {
+          setMeshMapStyle(style);
+          setMeshBasemapMode("carto");
+        }
+      } catch {
+        // Keep offline tactical grid style silently if CartoCDN is unreachable or timed out
+        if (!unmounted) cartoAttemptedRef.current = true;
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+    })();
+
+    return () => {
+      unmounted = true;
+      window.clearTimeout(timeoutId);
+      controller.abort();
+    };
+  }, [activeTab]);
 
   // Voice Recognition Handler
   const toggleVoiceControl = () => {
@@ -628,7 +676,7 @@ export default function DisasterCommandCenter() {
                 </span>
               </div>
               <div className="text-slate-400">
-                SYNC: <span className="text-white">{commandState.generatedAt ? new Date(commandState.generatedAt).toLocaleTimeString() : "—"}</span>
+                SYNC: <span className="text-white">{isHydrated && commandState.generatedAt ? new Date(commandState.generatedAt).toLocaleTimeString() : "—"}</span>
               </div>
             </div>
           </div>
@@ -738,7 +786,7 @@ export default function DisasterCommandCenter() {
                     >
                       <div className="text-cyan-400 shrink-0 w-24">
                         <Clock className="w-3.5 h-3.5 inline mr-1.5" />
-                        {new Date(evt.timestamp).toLocaleTimeString()}
+                        {isHydrated ? new Date(evt.timestamp).toLocaleTimeString() : "—"}
                       </div>
                       <div className="flex-1 flex gap-3 items-center truncate">
                         <span
@@ -936,14 +984,29 @@ export default function DisasterCommandCenter() {
           <div className="flex-1 p-6 grid grid-cols-12 gap-6 overflow-hidden">
             {/* LIVE SENSOR MAP */}
             <div className="panel col-span-8 relative shadow-2xl border-cyan-900/50 overflow-hidden">
-              <div className="panel-header absolute top-0 w-full z-10 border-b-0 bg-gradient-to-b from-[#0B1120] to-transparent">
+              <div className="panel-header absolute top-0 w-full z-10 border-b-0 bg-gradient-to-b from-[#0B1120] to-transparent flex justify-between items-center">
                 <span className="text-xs tracking-widest text-white/90">LIVE MESH NETWORK GEOLOCATION (OFFLINE-FIRST GOSSIP)</span>
+                <span className={`text-[10px] px-2 py-0.5 rounded border font-mono ${
+                  meshBasemapMode === "carto"
+                    ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/40"
+                    : "bg-slate-800/80 text-slate-300 border-slate-700"
+                }`}>
+                  {meshBasemapMode === "carto" ? "CARTO DARK" : "OFFLINE GRID"}
+                </span>
               </div>
               <Map
                 initialViewState={{ longitude: 77.2090, latitude: 28.6139, zoom: 12, pitch: 45 }}
-                mapStyle="https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json"
+                mapStyle={meshMapStyle}
                 interactive={true}
                 style={{ width: "100%", height: "100%" }}
+                onError={(evt) => {
+                  const err = evt?.error as { status?: number; message?: string } | undefined;
+                  const msg = String(err?.message || "");
+                  if (err?.status === 0 || /failed to fetch|network|ajaxerror|abort/i.test(msg)) {
+                    setMeshMapStyle(OFFLINE_DARK_MAP_STYLE);
+                    setMeshBasemapMode("offline");
+                  }
+                }}
               >
                 {liveEvents.map((evt, i) => (
                   <Marker key={i} longitude={evt.longitude || 77.2090} latitude={evt.latitude || 28.6139}>
