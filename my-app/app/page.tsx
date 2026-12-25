@@ -53,6 +53,7 @@ import { useCommandFeed } from "@/lib/command/useCommandFeed";
 import { gatewayAuthHeaders, gatewayOrigin } from "@/lib/command/gateway";
 import { fetchAndVerifyEventProof, type MerkleProofBundle } from "@/lib/merkleVerify";
 import type { GlobeSelection } from "@/components/godseye/CesiumGlobe";
+import MultiPhoneTracker from "@/components/MultiPhoneTracker";
 import { DEFAULT_LAYERS, type LayerId } from "@/lib/command/types";
 import { CARTO_DARK_STYLE_URL, OFFLINE_DARK_MAP_STYLE } from "@/lib/command/mapStyle";
 
@@ -292,6 +293,25 @@ export default function DisasterCommandCenter() {
 
   // Drone Simulator & Multimodal Image Upload Vision State
   const [droneTargetCoords, setDroneTargetCoords] = useState("Unassigned (Select/Upload Inspection Image)");
+  const [showConnectModal, setShowConnectModal] = useState(false);
+  const [networkInfo, setNetworkInfo] = useState<{
+    gatewayUrls: string[];
+    mobileWebUrls: string[];
+  } | null>(null);
+
+  const openConnectModal = async () => {
+    setShowConnectModal(true);
+    try {
+      const res = await fetch(`${gatewayOrigin()}/api/network-info`, {
+        headers: gatewayAuthHeaders(),
+      });
+      if (res.ok) {
+        setNetworkInfo(await res.json());
+      }
+    } catch {
+      // Ignore if offline
+    }
+  };
   const [visionAnalyzing, setVisionAnalyzing] = useState(false);
   const [visionError, setVisionError] = useState<string | null>(null);
   const [droneAssessment, setDroneAssessment] = useState<{
@@ -350,8 +370,12 @@ export default function DisasterCommandCenter() {
   }, [liveEvents]);
 
   const { state: commandState, connected: gatewayConnected } = useCommandFeed(verifiedEventsNormalized);
+  const livePhones = commandState.phones || [];
+  const phoneTrails = commandState.trails || {};
 
-  const hasCriticalEvent = liveEvents.some(evt => evt.status === "CRITICAL");
+  const hasCriticalEvent =
+    liveEvents.some(evt => evt.status === "CRITICAL") ||
+    livePhones.some(p => p.status === "CRITICAL");
   const maxRisk = liveEvents.reduce((max, evt) => Math.max(max, parseFloat(evt.finalRiskScore || "0")), 0);
   const currentRisk = hasCriticalEvent ? Math.min(88 + (maxRisk * 10), 99).toFixed(0) : "14";
 
@@ -631,6 +655,14 @@ export default function DisasterCommandCenter() {
 
             {/* Vocal AI Command Center Button */}
             <button
+              onClick={openConnectModal}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-950/60 border border-emerald-500/50 hover:bg-emerald-900/60 text-emerald-300 text-xs font-bold font-mono tracking-wider cursor-pointer"
+            >
+              <RadioTower className="w-4 h-4" />
+              <span>PHONES: {livePhones.length}</span>
+            </button>
+
+            <button
               onClick={toggleVoiceControl}
               className={`flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-bold font-mono transition-all cursor-pointer ${
                 isListening
@@ -898,11 +930,17 @@ export default function DisasterCommandCenter() {
                 </div>
                 <div className="space-y-1.5 text-slate-300">
                   {"name" in selectedGlobeItem.payload && <div>Name: <span className="text-white font-bold">{selectedGlobeItem.payload.name}</span></div>}
+                  {"deviceLabel" in selectedGlobeItem.payload && <div>Phone: <span className="text-white font-bold">{selectedGlobeItem.payload.deviceLabel}</span></div>}
+                  {"deviceModel" in selectedGlobeItem.payload && <div>Model: <span className="text-cyan-300">{selectedGlobeItem.payload.deviceModel}</span></div>}
                   {"sensorRef" in selectedGlobeItem.payload && <div>Node Ref: <span className="text-cyan-400">{selectedGlobeItem.payload.sensorRef}</span></div>}
                   {"stage" in selectedGlobeItem.payload && <div>Risk Stage: <span className="text-red-400 font-bold">{selectedGlobeItem.payload.stage}</span></div>}
+                  {"status" in selectedGlobeItem.payload && <div>Status: <span className="text-amber-300 font-bold">{selectedGlobeItem.payload.status}</span></div>}
+                  {"accelMag" in selectedGlobeItem.payload && <div>Accel |a|: <span className="text-cyan-300">{selectedGlobeItem.payload.accelMag.toFixed(2)} m/s² ({selectedGlobeItem.payload.peakFrequencyHz.toFixed(2)} Hz)</span></div>}
+                  {"batteryPct" in selectedGlobeItem.payload && selectedGlobeItem.payload.batteryPct !== null && selectedGlobeItem.payload.batteryPct !== undefined && <div>Battery: <span className="text-emerald-400">{selectedGlobeItem.payload.batteryPct}%</span></div>}
                   {"score" in selectedGlobeItem.payload && <div>Risk Score: <span className="text-amber-400">{selectedGlobeItem.payload.score}</span></div>}
                   {"twinConfidence" in selectedGlobeItem.payload && <div>Physics Match: <span className="text-green-400">{((selectedGlobeItem.payload.twinConfidence ?? 0) * 100).toFixed(0)}%</span></div>}
                   {"lat" in selectedGlobeItem.payload && <div>Coordinates: {selectedGlobeItem.payload.lat.toFixed(4)}, {selectedGlobeItem.payload.lon.toFixed(4)}</div>}
+                  {"latitude" in selectedGlobeItem.payload && <div>Coordinates: {selectedGlobeItem.payload.latitude.toFixed(5)}, {selectedGlobeItem.payload.longitude.toFixed(5)}</div>}
                 </div>
               </div>
             )}
@@ -920,14 +958,74 @@ export default function DisasterCommandCenter() {
         )}
 
         {/* ------------------------------------------------------------- */}
-        {/* TAB 3: SENSORS PROFILER (SERVER-VERIFIED ONLY) */}
+        {/* TAB 3: LIVE CONNECTED PHONES & SENSORS PROFILER */}
         {/* ------------------------------------------------------------- */}
         {activeTab === "SENSORS" && (
           <div className="flex-1 p-6 flex flex-col gap-6 overflow-hidden">
             <div className="panel-header border-b-0 flex justify-between items-center">
-              <span className="text-xs tracking-widest text-white/90">VERIFIED PSEUDONYMIZED CITIZEN SENSORS (ATTESTED KEYSTORE + ML-DSA-65)</span>
-              <div className="text-xs font-mono text-cyan-400">Verified Nodes: {commandState.sensors.length}</div>
+              <span className="text-xs tracking-widest text-white/90">LIVE CONNECTED PHONES &amp; VERIFIED CITIZEN SENSORS</span>
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={openConnectModal}
+                  className="px-2.5 py-1 rounded bg-cyan-950 border border-cyan-500/40 text-cyan-300 text-xs font-mono hover:bg-cyan-900 cursor-pointer"
+                >
+                  + CONNECT PHONE
+                </button>
+                <div className="text-xs font-mono text-cyan-400">
+                  Live Phones: {livePhones.length} · Verified Nodes: {commandState.sensors.length}
+                </div>
+              </div>
             </div>
+
+            {livePhones.length > 0 && (
+              <div className="bg-slate-900/30 border border-cyan-900/50 rounded overflow-auto max-h-64 shrink-0">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead className="bg-[#0B1120] text-emerald-400 font-mono border-b border-slate-800">
+                    <tr>
+                      <th className="p-3 font-normal">PHONE / DEVICE</th>
+                      <th className="p-3 font-normal">GPS COORDS</th>
+                      <th className="p-3 font-normal">SPEED</th>
+                      <th className="p-3 font-normal">ACCEL |a| / PEAK HZ</th>
+                      <th className="p-3 font-normal">BATTERY</th>
+                      <th className="p-3 font-normal">TRACE PTS</th>
+                      <th className="p-3 font-normal">STAGE</th>
+                      <th className="p-3 font-normal">ACTION</th>
+                    </tr>
+                  </thead>
+                  <tbody className="text-slate-300 font-mono">
+                    {livePhones.map((p) => (
+                      <tr key={p.sensorRef} className="border-b border-slate-800/80 hover:bg-slate-800/40">
+                        <td className="p-3">
+                          <div className="text-white font-bold">{p.deviceLabel}</div>
+                          <div className="text-[10px] text-slate-500">{p.sensorRef} · {p.sourceType}</div>
+                        </td>
+                        <td className="p-3 text-cyan-300">{p.latitude.toFixed(5)}, {p.longitude.toFixed(5)}</td>
+                        <td className="p-3">{p.speedMps.toFixed(2)} m/s</td>
+                        <td className="p-3">{p.accelMag.toFixed(2)} m/s² · {p.peakFrequencyHz.toFixed(2)} Hz</td>
+                        <td className="p-3 text-emerald-400">{p.batteryPct ?? "--"}%</td>
+                        <td className="p-3">{phoneTrails[p.sensorRef]?.length || 0}</td>
+                        <td className="p-3">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                            p.status === "CRITICAL" ? "bg-red-500/20 text-red-400" : "bg-emerald-500/20 text-emerald-400"
+                          }`}>
+                            {p.status}
+                          </span>
+                        </td>
+                        <td className="p-3">
+                          <button
+                            onClick={() => setActiveTab("NETWORK")}
+                            className="px-2 py-1 rounded bg-cyan-950 border border-cyan-500/40 text-cyan-300 text-[10px] hover:bg-cyan-900 cursor-pointer"
+                          >
+                            Trace Map
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
             <div className="flex-1 overflow-auto bg-slate-900/20 border border-slate-800 rounded">
               <table className="w-full text-left border-collapse text-xs">
                 <thead className="bg-[#0B1120] text-cyan-500 font-mono border-b border-slate-800">
@@ -978,88 +1076,26 @@ export default function DisasterCommandCenter() {
         )}
 
         {/* ------------------------------------------------------------- */}
-        {/* TAB 4: SENSOR MESH NETWORK & TOPOLOGY */}
+        {/* TAB 4: MULTI-PHONE LIVE TRACE & TELEMETRY MAP */}
         {/* ------------------------------------------------------------- */}
         {activeTab === "NETWORK" && (
-          <div className="flex-1 p-6 grid grid-cols-12 gap-6 overflow-hidden">
-            {/* LIVE SENSOR MAP */}
-            <div className="panel col-span-8 relative shadow-2xl border-cyan-900/50 overflow-hidden">
-              <div className="panel-header absolute top-0 w-full z-10 border-b-0 bg-gradient-to-b from-[#0B1120] to-transparent flex justify-between items-center">
-                <span className="text-xs tracking-widest text-white/90">LIVE MESH NETWORK GEOLOCATION (OFFLINE-FIRST GOSSIP)</span>
-                <span className={`text-[10px] px-2 py-0.5 rounded border font-mono ${
-                  meshBasemapMode === "carto"
-                    ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/40"
-                    : "bg-slate-800/80 text-slate-300 border-slate-700"
-                }`}>
-                  {meshBasemapMode === "carto" ? "CARTO DARK" : "OFFLINE GRID"}
-                </span>
-              </div>
-              <Map
-                initialViewState={{ longitude: 77.2090, latitude: 28.6139, zoom: 12, pitch: 45 }}
-                mapStyle={meshMapStyle}
-                interactive={true}
-                style={{ width: "100%", height: "100%" }}
-                onError={(evt) => {
-                  const err = evt?.error as { status?: number; message?: string } | undefined;
-                  const msg = String(err?.message || "");
-                  if (err?.status === 0 || /failed to fetch|network|ajaxerror|abort/i.test(msg)) {
-                    setMeshMapStyle(OFFLINE_DARK_MAP_STYLE);
-                    setMeshBasemapMode("offline");
-                  }
-                }}
-              >
-                {liveEvents.map((evt, i) => (
-                  <Marker key={i} longitude={evt.longitude || 77.2090} latitude={evt.latitude || 28.6139}>
-                    <div className="relative flex items-center justify-center">
-                      <div
-                        className={`w-4 h-4 rounded-full ${evt.status === "CRITICAL" ? "bg-red-500" : "bg-cyan-500"}`}
-                        style={{ boxShadow: `0 0 15px ${evt.status === "CRITICAL" ? "#EF4444" : "#00E5FF"}` }}
-                      ></div>
-                      <div className={`absolute inset-0 animate-ping rounded-full opacity-50 ${evt.status === "CRITICAL" ? "bg-red-500" : "bg-cyan-500"}`}></div>
-                    </div>
-                  </Marker>
-                ))}
-              </Map>
-            </div>
-
-            {/* BLE MESH NODE TOPOLOGY (SIMULATION) */}
-            <div className="panel col-span-4 relative overflow-hidden">
-              <div className="panel-header absolute top-0 w-full z-10 border-b-0 bg-gradient-to-b from-[#0B1120] to-transparent flex justify-between items-center">
-                <span className="text-xs tracking-widest text-white/90">AD-HOC BLE TOPOLOGY</span>
-                <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-mono">SIMULATION</span>
-              </div>
-              <div className="w-full h-full relative flex items-center justify-center bg-[#040914]">
-                <div className="w-64 h-64 rounded-full border border-cyan-500/30 relative">
-                  <div className="absolute top-1/2 left-1/2 w-8 h-8 bg-cyan-500 rounded-full -translate-x-1/2 -translate-y-1/2 shadow-[0_0_20px_#00E5FF] flex items-center justify-center">
-                    <Radio className="w-4 h-4 text-white animate-pulse" />
-                  </div>
-                  <div className="absolute top-1/4 left-1/4 w-3.5 h-3.5 bg-orange-500 rounded-full shadow-[0_0_10px_#f97316]"></div>
-                  <div className="absolute bottom-1/4 right-1/4 w-3.5 h-3.5 bg-cyan-500 rounded-full shadow-[0_0_10px_#00E5FF]"></div>
-                  <div className="absolute top-3/4 left-1/3 w-3.5 h-3.5 bg-cyan-500 rounded-full shadow-[0_0_10px_#00E5FF]"></div>
-                  <svg className="absolute inset-0 w-full h-full pointer-events-none">
-                    <line x1="50%" y1="50%" x2="25%" y2="25%" stroke="#00E5FF" strokeWidth="1.5" opacity="0.6" strokeDasharray="4" />
-                    <line x1="50%" y1="50%" x2="75%" y2="75%" stroke="#00E5FF" strokeWidth="1.5" opacity="0.6" strokeDasharray="4" />
-                    <line x1="50%" y1="50%" x2="33%" y2="75%" stroke="#f97316" strokeWidth="1.5" opacity="0.6" />
-                  </svg>
-                </div>
-
-                <div className="absolute bottom-4 left-4 right-4 bg-slate-900/90 border border-slate-700 p-3 rounded text-xs z-20 backdrop-blur font-mono">
-                  <div className="text-white mb-1.5 border-b border-slate-700 pb-1 flex justify-between">
-                    <span>SCHEMATIC MESH PREVIEW</span>
-                    <span className="text-amber-300 font-bold">SIMULATION</span>
-                  </div>
-                  <div className="flex justify-between items-center mb-1">
-                    <span className="text-slate-400">Server Consensus Links</span>
-                    <span className="text-cyan-400">{commandState.correlations.length} verified</span>
-                  </div>
-                  <div className="flex justify-between items-center">
-                    <span className="text-slate-400">Coarsened Nodes</span>
-                    <span className="text-green-400">{commandState.sensors.length} active</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
+          <MultiPhoneTracker
+            phones={livePhones}
+            trails={phoneTrails}
+            liveEvents={liveEvents}
+            meshMapStyle={meshMapStyle}
+            meshBasemapMode={meshBasemapMode}
+            onMapError={(evt: unknown) => {
+              const err = (evt as { error?: { status?: number; message?: string } })?.error;
+              const msg = String(err?.message || "");
+              if (err?.status === 0 || /failed to fetch|network|ajaxerror|abort/i.test(msg)) {
+                setMeshMapStyle(OFFLINE_DARK_MAP_STYLE);
+                setMeshBasemapMode("offline");
+              }
+            }}
+            correlationsCount={commandState.correlations.length}
+            onOpenConnectModal={openConnectModal}
+          />
         )}
 
         {/* ------------------------------------------------------------- */}
@@ -1679,6 +1715,67 @@ export default function DisasterCommandCenter() {
                     </div>
                   </div>
                 )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ------------------------------------------------------------- */}
+        {/* CONNECT MULTIPLE PHONES MODAL */}
+        {/* ------------------------------------------------------------- */}
+        {showConnectModal && (
+          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur flex items-center justify-center p-6 animate-in fade-in">
+            <div className="bg-[#0B1120] border border-cyan-500/60 rounded-xl w-full max-w-xl overflow-hidden shadow-2xl font-mono text-xs">
+              <div className="bg-slate-900 px-6 py-4 border-b border-slate-800 flex justify-between items-center">
+                <div className="flex items-center gap-2">
+                  <RadioTower className="w-5 h-5 text-emerald-400" />
+                  <span className="font-bold text-white tracking-widest text-sm">CONNECT MULTIPLE PHONES</span>
+                </div>
+                <button onClick={() => setShowConnectModal(false)} className="text-slate-500 hover:text-white cursor-pointer">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <div className="p-6 space-y-4">
+                <div className="p-3 bg-slate-900/80 border border-slate-800 rounded space-y-1.5">
+                  <div className="text-cyan-400 font-bold">1. NATIVE ANDROID APP (SIH 2026 SENSOR)</div>
+                  <div className="text-slate-300">Tap <span className="text-white font-bold">SERVER</span> in the Android app and enter:</div>
+                  {(networkInfo?.gatewayUrls?.length ? networkInfo.gatewayUrls : [gatewayOrigin()]).map((url) => (
+                    <div key={url} className="bg-black/60 px-3 py-2 rounded text-emerald-400 font-bold select-all">
+                      {url}
+                    </div>
+                  ))}
+                  <div className="text-[10px] text-slate-400">Emulator: http://10.0.2.2:4000 · USB ADB: http://127.0.0.1:4000</div>
+                </div>
+
+                <div className="p-3 bg-slate-900/80 border border-slate-800 rounded space-y-1.5">
+                  <div className="text-cyan-400 font-bold">2. INSTANT MOBILE BROWSER SENSOR (ANY PHONE)</div>
+                  <div className="text-slate-300">Open this URL on 2nd / 3rd phones on the same Wi-Fi:</div>
+                  {(networkInfo?.mobileWebUrls?.length ? networkInfo.mobileWebUrls : ["http://localhost:3000/mobile"]).map((url) => (
+                    <div key={url} className="flex items-center justify-between bg-black/60 px-3 py-2 rounded">
+                      <span className="text-cyan-300 font-bold select-all">{url}</span>
+                      <a
+                        href="/mobile"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-emerald-400 underline flex items-center gap-1"
+                      >
+                        Open <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    onClick={() => {
+                      setShowConnectModal(false);
+                      setActiveTab("NETWORK");
+                    }}
+                    className="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded font-bold cursor-pointer"
+                  >
+                    VIEW LIVE TRACE MAP
+                  </button>
+                </div>
               </div>
             </div>
           </div>

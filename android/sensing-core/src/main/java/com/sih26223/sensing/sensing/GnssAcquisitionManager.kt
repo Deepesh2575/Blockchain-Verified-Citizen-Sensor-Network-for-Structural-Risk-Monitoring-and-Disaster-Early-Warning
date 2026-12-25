@@ -38,9 +38,25 @@ class GnssAcquisitionManager(context: Context) {
     @SuppressLint("MissingPermission")
     fun start(intervalMs: Long) {
         stop()
-        val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, intervalMs)
-            .setMinUpdateIntervalMillis(intervalMs / 2)
+        val effectiveIntervalMs = intervalMs.coerceIn(1500L, 10_000L)
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, effectiveIntervalMs)
+            .setMinUpdateIntervalMillis((effectiveIntervalMs / 2).coerceAtLeast(1000L))
             .build()
+
+        client.lastLocation.addOnSuccessListener { loc ->
+            if (loc != null && _latestFix.value == null) {
+                val mock = loc.isFromMockProvider
+                availability = if (mock) SensorAvailability.HARDWARE_DISABLED else SensorAvailability.AVAILABLE
+                _latestFix.value = GnssFix(
+                    latitude = loc.latitude,
+                    longitude = loc.longitude,
+                    accuracyM = loc.accuracy,
+                    speedMps = loc.speed.coerceAtLeast(0f),
+                    timestampMs = loc.time,
+                    isMock = mock
+                )
+            }
+        }
 
         val cb = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {

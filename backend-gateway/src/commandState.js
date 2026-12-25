@@ -70,7 +70,7 @@ function attachStructure(event) {
  * Builds the public/dashboard command state from coarsened, pseudonymized public events.
  * Raw deviceId and exact coordinates are never included in this projection.
  */
-function buildCommandState(publicEvents) {
+function buildCommandState(publicEvents, livePhones = [], phoneTrails = {}) {
     const events = (publicEvents || []).slice(-250);
     const sensorsByRef = new Map();
 
@@ -92,6 +92,23 @@ function buildCommandState(publicEvents) {
             lastSeen: evt.timestamp,
             structureId: attachStructure(evt),
             stage,
+        });
+    }
+
+    for (const p of livePhones || []) {
+        const existing = sensorsByRef.get(p.sensorRef);
+        sensorsByRef.set(p.sensorRef, {
+            sensorRef: p.sensorRef,
+            geohash: existing?.geohash || null,
+            lat: Number(p.latitude),
+            lon: Number(p.longitude),
+            alt: 18,
+            trust: existing?.trust ?? 0.85,
+            anomaly: Number(p.aiAnomalyScore ?? existing?.anomaly ?? 0),
+            signature: p.signatureStatus === 'ecdsa+ml-dsa-65-verified' ? 'pqc' : 'valid',
+            lastSeen: p.lastSeen,
+            structureId: existing?.structureId || resolveStructureByLocation(p.latitude, p.longitude) || null,
+            stage: p.status || classifyRiskStage(Number(p.aiAnomalyScore ?? 0)),
         });
     }
 
@@ -141,6 +158,8 @@ function buildCommandState(publicEvents) {
     return {
         generatedAt: new Date().toISOString(),
         sensors: Array.from(sensorsByRef.values()),
+        phones: livePhones || [],
+        trails: phoneTrails || {},
         structures,
         events: events.map((evt) => ({
             ...evt,
@@ -154,6 +173,7 @@ function buildCommandState(publicEvents) {
         stats: {
             eventCount: events.length,
             sensorCount: sensorsByRef.size,
+            phoneCount: (livePhones || []).length,
             criticalCount: events.filter((e) => (e.status || '') === 'CRITICAL').length,
         },
     };

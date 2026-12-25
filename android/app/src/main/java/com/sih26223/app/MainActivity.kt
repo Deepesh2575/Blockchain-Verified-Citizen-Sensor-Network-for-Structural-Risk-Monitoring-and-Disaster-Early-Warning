@@ -4,12 +4,22 @@ import android.Manifest
 import android.animation.ArgbEvaluator
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.text.InputType
 import android.view.View
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -18,6 +28,7 @@ import androidx.work.WorkManager
 import com.sih26223.app.databinding.ActivityMainBinding
 import com.sih26223.sensing.MobileSensingLayer
 import com.sih26223.sensing.comms.BleMeshRouter
+import com.sih26223.sensing.model.OrientationInvariantFeatures
 import com.sih26223.sensing.model.SensorKind
 import com.sih26223.sensing.network.GatewaySyncManager
 import com.sih26223.sensing.network.LocalNetworkScanner
@@ -28,6 +39,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
@@ -45,6 +58,21 @@ class MainActivity : AppCompatActivity() {
     private var isSensing = false
     private var lastUiUpdateTime = 0L
 
+    @Volatile
+    private var latestAccelX = 0f
+    @Volatile
+    private var latestAccelY = 0f
+    @Volatile
+    private var latestAccelZ = 9.81f
+    @Volatile
+    private var latestFeatures: OrientationInvariantFeatures? = null
+
+    private val deviceModelName: String by lazy {
+        val mfg = Build.MANUFACTURER.orEmpty().trim()
+        val mdl = Build.MODEL.orEmpty().trim()
+        if (mdl.startsWith(mfg, ignoreCase = true)) mdl else "$mfg $mdl".trim().ifEmpty { "Android Node" }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -59,9 +87,11 @@ class MainActivity : AppCompatActivity() {
 
         val pseudonym = deviceIdProvider.getOrCreateDeviceId()
         binding.tvNodeIdLabel.text = pseudonym.takeLast(12)
-        binding.tvWalletBalance.text = "Server-Verified"
+        binding.tvWalletBalance.text = "Connecting..."
+        binding.tvGatewayUrl.text = gatewaySyncManager.getGatewayUrl()
 
         setupUI()
+        checkGatewayHealth()
 
         binding.waveX.setLineColor("#00E5FF")
         binding.waveY.setLineColor("#B388FF")
@@ -74,7 +104,7 @@ class MainActivity : AppCompatActivity() {
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.CAMERA
         )
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             requiredPermissions.add(Manifest.permission.BLUETOOTH_ADVERTISE)
             requiredPermissions.add(Manifest.permission.BLUETOOTH_CONNECT)
             requiredPermissions.add(Manifest.permission.BLUETOOTH_SCAN)
@@ -95,8 +125,114 @@ class MainActivity : AppCompatActivity() {
         ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
 
+    private fun getBatteryPct(): Int? {
+        return try {
+            val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            val pct = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            if (pct in 0..100) pct else null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun checkGatewayHealth() {
+        uiScope.launch {
+            binding.tvGatewayState.text = "GATEWAY: CHECKING..."
+            val (ok, msg) = gatewaySyncManager.pingGateway()
+            if (ok) {
+                binding.tvGatewayState.text = "GATEWAY: CONNECTED ($msg)"
+                binding.tvGatewayState.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.statusListening))
+                binding.tvWalletBalance.text = "Live Linked"
+                log("Gateway connected: ${gatewaySyncManager.getGatewayUrl()}")
+            } else {
+                binding.tvGatewayState.text = "GATEWAY: OFFLINE ($msg)"
+                binding.tvGatewayState.setTextColor(Color.parseColor("#FFAB40"))
+                binding.tvWalletBalance.text = "Offline Queue"
+                log("Gateway unreachable (${gatewaySyncManager.getGatewayUrl()}): $msg")
+            }
+        }
+    }
+
+    private fun showGatewayConfigDialog() {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 8)
+        }
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_TEXT_VARIATION_URI
+            setText(gatewaySyncManager.getGatewayUrl())
+            hint = "http://192.168.1.10:4000"
+        }
+        container.addView(input)
+
+        AlertDialog.Builder(this)
+            .setTitle("Gateway Server URL")
+            .setMessage("Use 10.0.2.2:4000 for Emulator, 127.0.0.1:4000 with adb reverse, or your PC's Wi-Fi IP (e.g. http://10.12.98.225:4000) for real phones.")
+            .setView(container)
+            .setPositiveButton("Save & Test") { _, _ ->
+                val updated = gatewaySyncManager.setGatewayUrl(input.text.toString())
+                binding.tvGatewayUrl.text = updated
+                checkGatewayHealth()
+            }
+            .setNeutralButton("LAN Preset") { _, _ ->
+                val updated = gatewaySyncManager.setGatewayUrl("http://10.12.98.225:4000")
+                binding.tvGatewayUrl.text = updated
+                checkGatewayHealth()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun triggerTestAlert() {
+        uiScope.launch(Dispatchers.IO) {
+            val f = latestFeatures
+            val lat = f?.latitude ?: 28.6139
+            val lon = f?.longitude ?: 77.2090
+            val neighbors = localNetworkScanner.getDiscoveredDevices()
+
+            val hb = gatewaySyncManager.sendLiveTelemetry(
+                deviceLabel = deviceModelName,
+                deviceModel = deviceModelName,
+                latitude = lat,
+                longitude = lon,
+                accuracyM = 5.0f,
+                speedMps = 0.0f,
+                batteryPct = getBatteryPct(),
+                isSensing = isSensing,
+                accelX = 4.2f,
+                accelY = -3.8f,
+                accelZ = 14.5f,
+                accelMag = 15.57f,
+                peakFrequencyHz = 2.38f,
+                staLtaRatio = 5.4f,
+                audioDb = 72f,
+                aiAnomalyScore = 0.94f,
+                peersCount = neighbors.size
+            )
+            val ingested = gatewaySyncManager.submitDetection(
+                anomalyScore = 0.94f,
+                peakFrequencyHz = 2.38f,
+                lat = lat,
+                lon = lon,
+                wifiBssids = neighbors
+            )
+            uiScope.launch(Dispatchers.Main) {
+                if (hb.ok || ingested) {
+                    triggerRedFlash()
+                    log("TEST CRITICAL ALERT sent (${hb.latencyMs}ms) -> Node=${hb.sensorRef}")
+                    Toast.makeText(this@MainActivity, "Critical Seismic Alert Sent to Dashboard!", Toast.LENGTH_SHORT).show()
+                } else {
+                    log("Test alert failed: ${hb.error ?: "check Gateway URL"}")
+                    Toast.makeText(this@MainActivity, "Failed: ${hb.error ?: "Gateway offline"}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     private fun setupUI() {
         binding.btnToggleSensing.setOnClickListener { toggleSensing() }
+        binding.btnConfigGateway.setOnClickListener { showGatewayConfigDialog() }
+        binding.btnTestQuake.setOnClickListener { triggerTestAlert() }
 
         binding.btnArEscape.setOnClickListener {
             startActivity(Intent(this, ArEscapeRouteActivity::class.java))
@@ -152,6 +288,9 @@ class MainActivity : AppCompatActivity() {
                 val x = sample.raw[0]
                 val y = sample.raw[1]
                 val z = sample.raw[2]
+                latestAccelX = x
+                latestAccelY = y
+                latestAccelZ = z
                 binding.waveX.addDataPoint(x)
                 binding.waveY.addDataPoint(y)
                 binding.waveZ.addDataPoint(z)
@@ -170,11 +309,22 @@ class MainActivity : AppCompatActivity() {
         collectorJobs += uiScope.launch {
             sensingLayer.lastFeatures.collect { features ->
                 if (features == null) return@collect
+                latestFeatures = features
                 binding.waveMag.addDataPoint(features.accelMagnitudeMean)
                 binding.waveAcoustic.addDataPoint(features.staLtaRatio)
                 binding.tvValMag.text = String.format("%.2f m/s²", features.accelMagnitudeMean)
                 binding.tvStaLtaVal.text = String.format("%.2fx", features.staLtaRatio)
                 binding.tvDominantFreq.text = String.format("%.2f Hz", features.peakFrequencyHz)
+                if (features.latitude != null && features.longitude != null) {
+                    binding.tvGpsCoords.text = String.format(
+                        "GPS: %.5f, %.5f (%.1f m/s)",
+                        features.latitude,
+                        features.longitude,
+                        features.gnssSpeedMps ?: 0f
+                    )
+                } else {
+                    binding.tvGpsCoords.text = "GPS: Acquiring fix (default 28.6139, 77.2090)..."
+                }
             }
         }
 
@@ -224,6 +374,95 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+        }
+
+        // 5. Continuous 2-second Live Multi-Phone Location & Telemetry Streaming Loop
+        collectorJobs += uiScope.launch(Dispatchers.IO) {
+            while (isActive && isSensing) {
+                val f = latestFeatures
+                val lat = f?.latitude ?: 28.6139
+                val lon = f?.longitude ?: 77.2090
+                val mag = f?.accelMagnitudeMean
+                    ?: kotlin.math.sqrt(
+                        (latestAccelX * latestAccelX + latestAccelY * latestAccelY + latestAccelZ * latestAccelZ).toDouble()
+                    ).toFloat()
+                val staLta = f?.staLtaRatio ?: 1.0f
+                val peakHz = f?.peakFrequencyHz ?: 0f
+                val score = ((staLta - 1.0f) / 4.0f).coerceIn(0.05f, 0.99f)
+                val peers = localNetworkScanner.getDiscoveredDevices().size
+
+                val res = gatewaySyncManager.sendLiveTelemetry(
+                    deviceLabel = deviceModelName,
+                    deviceModel = deviceModelName,
+                    latitude = lat,
+                    longitude = lon,
+                    accuracyM = f?.gnssAccuracyM,
+                    speedMps = f?.gnssSpeedMps ?: 0f,
+                    batteryPct = getBatteryPct(),
+                    isSensing = true,
+                    accelX = latestAccelX,
+                    accelY = latestAccelY,
+                    accelZ = latestAccelZ,
+                    accelMag = mag,
+                    peakFrequencyHz = peakHz,
+                    staLtaRatio = staLta,
+                    audioDb = 0f,
+                    aiAnomalyScore = score,
+                    peersCount = peers
+                )
+
+                uiScope.launch(Dispatchers.Main) {
+                    if (res.ok) {
+                        binding.tvGatewayState.text = "LIVE TRACE · ${res.latencyMs}ms (${res.status})"
+                        binding.tvGatewayState.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.statusListening))
+                        binding.tvWalletBalance.text = res.sensorRef?.takeLast(8) ?: "Linked"
+                        res.commands.forEach { cmd -> handleRemoteCommand(cmd.commandType, cmd.payloadJson) }
+                    } else {
+                        binding.tvGatewayState.text = "SYNC ERR: ${res.error?.take(36) ?: "Offline"}"
+                        binding.tvGatewayState.setTextColor(Color.parseColor("#FFAB40"))
+                    }
+                }
+
+                delay(2000L)
+            }
+        }
+    }
+
+    private fun handleRemoteCommand(commandType: String, payloadJson: String) {
+        log("COMMAND CENTER -> $commandType $payloadJson")
+        when (commandType) {
+            "EVACUATE" -> {
+                triggerRedFlash()
+                vibrateAlert()
+                binding.btnArEscape.visibility = View.VISIBLE
+                Toast.makeText(this, "EVACUATE COMMAND FROM AUTHORITY!", Toast.LENGTH_LONG).show()
+            }
+            "PING" -> {
+                vibrateAlert()
+                Toast.makeText(this, "Ping from Command Center", Toast.LENGTH_SHORT).show()
+            }
+            "DISASTER_MODE_ON" -> {
+                sensingLayer.setDisasterMode(true)
+                log("Disaster Mode ENABLED by Command Center (1.5x sampling)")
+            }
+            "DISASTER_MODE_OFF" -> {
+                sensingLayer.setDisasterMode(false)
+                log("Disaster Mode DISABLED by Command Center")
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun vibrateAlert() {
+        try {
+            val v = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                v.vibrate(VibrationEffect.createOneShot(400, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                v.vibrate(400)
+            }
+        } catch (_: Exception) {
+            // Ignore if vibrator unavailable
         }
     }
 

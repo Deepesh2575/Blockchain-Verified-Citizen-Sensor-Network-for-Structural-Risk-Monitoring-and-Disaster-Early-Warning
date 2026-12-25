@@ -132,6 +132,34 @@ const IngestEnvelopeSchema = z
     })
     .strict();
 
+const TelemetryHeartbeatPayloadSchema = z
+    .object({
+        deviceId: DeviceIdSchema,
+        deviceLabel: z.string().min(1).max(64).optional(),
+        deviceModel: z.string().min(1).max(64).optional(),
+        sourceType: z.enum(['android', 'web-mobile', 'simulator']).optional(),
+        timestamp: z.number().int().finite(),
+        latitude: z.number().finite().min(-90).max(90),
+        longitude: z.number().finite().min(-180).max(180),
+        accuracyM: z.number().finite().min(0).max(50000).nullable().optional(),
+        speedMps: z.number().finite().min(0).max(500).optional(),
+        bearing: z.number().finite().min(0).max(360).optional(),
+        batteryPct: z.number().int().min(0).max(100).nullable().optional(),
+        isSensing: z.boolean().optional(),
+        accelX: z.number().finite().min(-200).max(200).optional(),
+        accelY: z.number().finite().min(-200).max(200).optional(),
+        accelZ: z.number().finite().min(-200).max(200).optional(),
+        accelMag: z.number().finite().min(0).max(400).optional(),
+        peakFrequencyHz: z.number().finite().min(0).max(500).optional(),
+        staLtaRatio: z.number().finite().min(0).max(1000).optional(),
+        audioDb: z.number().finite().min(-120).max(200).optional(),
+        aiAnomalyScore: z.number().finite().min(0).max(1).optional(),
+        peersCount: z.number().int().min(0).max(500).optional(),
+        signature: z.string().min(16).max(512).optional(),
+        signature_pqc: z.string().min(16).max(8192).optional(),
+    })
+    .strict();
+
 function createGatewayApp(options = {}) {
     const corsOriginsRaw = options.corsOrigins ?? process.env.CORS_ORIGINS ?? 'http://localhost:3000';
     const allowedOrigins = new Set(
@@ -139,6 +167,8 @@ function createGatewayApp(options = {}) {
             .map((s) => s.trim())
             .filter(Boolean)
     );
+    const allowLanCors = String(options.corsAllowLan ?? process.env.CORS_ALLOW_LAN ?? 'false').toLowerCase() === 'true';
+    const allowDevAttestation = String(options.allowDevAttestation ?? process.env.ALLOW_DEV_ATTESTATION ?? 'false').toLowerCase() === 'true';
 
     const readApiToken = options.readApiToken ?? process.env.READ_API_TOKEN ?? '';
     const publicFeedSalt = options.publicFeedSalt ?? process.env.PUBLIC_FEED_SALT ?? 'dev-public-feed-salt';
@@ -195,6 +225,23 @@ function createGatewayApp(options = {}) {
         // Non-browser clients (Android app, curl, server-to-server) send no Origin header
         if (!origin) return callback(null, true);
         if (allowedOrigins.has(origin)) return callback(null, true);
+        if (allowLanCors) {
+            try {
+                const parsedOrigin = new URL(origin);
+                const host = parsedOrigin.hostname;
+                if (
+                    host === 'localhost' ||
+                    host === '127.0.0.1' ||
+                    /^192\.168\.\d+\.\d+$/.test(host) ||
+                    /^10\.\d+\.\d+\.\d+$/.test(host) ||
+                    /^172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+$/.test(host)
+                ) {
+                    return callback(null, true);
+                }
+            } catch {
+                // Fall through to reject
+            }
+        }
         return callback(new Error(`Origin not allowed by CORS: ${origin}`));
     }
 
@@ -381,12 +428,51 @@ function createGatewayApp(options = {}) {
             return res.status(403).json({ error: 'INVALID_OR_EXPIRED_CHALLENGE' });
         }
 
-        const attestation = verifyAndroidAttestationChain({
+        let attestation = verifyAndroidAttestationChain({
             certificateChain,
             expectedChallenge: Buffer.from(challenge, 'utf8'),
             trustedRootPems,
             nowMs,
         });
+
+        const DEV_FALLBACK_REASONS = new Set([
+            'UNTRUSTED_ATTESTATION_ROOT',
+            'SOFTWARE_ATTESTATION_REJECTED',
+            'UNLOCKED_BOOTLOADER_REJECTED',
+            'MISSING_TEE_ROOT_OF_TRUST',
+            'MISSING_ANDROID_ATTESTATION_EXTENSION',
+        ]);
+        if (!attestation.valid && allowDevAttestation && DEV_FALLBACK_REASONS.has(attestation.reason)) {
+            try {
+                const leafDerOrPem = certificateChain[0].trim();
+                const leafCert = leafDerOrPem.includes('-----BEGIN CERTIFICATE-----')
+                    ? new crypto.X509Certificate(leafDerOrPem)
+                    : new crypto.X509Certificate(Buffer.from(leafDerOrPem, 'base64'));
+                const pubKey = leafCert.publicKey;
+                if (pubKey.asymmetricKeyType === 'ec' && pubKey.asymmetricKeyDetails?.namedCurve === 'prime256v1') {
+                    const ecPublicKeyPem = pubKey.export({ type: 'spki', format: 'pem' }).toString();
+                    const ecPublicKeySha256 = crypto
+                        .createHash('sha256')
+                        .update(pubKey.export({ type: 'spki', format: 'der' }))
+                        .digest('hex');
+                    attestation = {
+                        valid: true,
+                        ecPublicKeyPem,
+                        ecPublicKeySha256,
+                        securityLevel: 'DEV_KEYSTORE',
+                        hardwareTier: 'T2',
+                        deviceTrust: 0.7,
+                        verifiedBootState: 'DEV_MODE',
+                        deviceLocked: false,
+                        attestationVersion: 0,
+                        keymasterVersion: 0,
+                    };
+                    console.warn(`[ATTESTATION] Enrolled ${deviceId} under ALLOW_DEV_ATTESTATION=true`);
+                }
+            } catch {
+                // Keep original attestation failure
+            }
+        }
 
         if (!attestation.valid) {
             return res.status(403).json({ error: attestation.reason });
@@ -700,8 +786,18 @@ function createGatewayApp(options = {}) {
             twinAssessment: eventRecord.twinAssessment,
         };
 
+        function emitCommandState() {
+            const state = buildCommandState(
+                store.getPublicEvents(250),
+                store.getLivePhones(100),
+                store.getAllPhoneTrails(120)
+            );
+            io.emit('command:state', state);
+            return state;
+        }
+
         io.emit('event:verified', publicEvent);
-        io.emit('command:state', buildCommandState(store.getPublicEvents(250)));
+        emitCommandState();
 
         void escalateRiskAlert(publicEvent).catch((err) => {
             console.error('[alert-escalation]', err instanceof Error ? err.message : err);
@@ -735,7 +831,166 @@ function createGatewayApp(options = {}) {
     });
 
     app.get('/api/command-state', requireReadAuth, (req, res) => {
-        res.json(buildCommandState(store.getPublicEvents(250)));
+        res.json(
+            buildCommandState(
+                store.getPublicEvents(250),
+                store.getLivePhones(100),
+                store.getAllPhoneTrails(120)
+            )
+        );
+    });
+
+    // ---- Live Multi-Phone Telemetry, Tracing & Two-Way Commands ----
+    app.post('/api/telemetry/heartbeat', async (req, res) => {
+        const parsed = TelemetryHeartbeatPayloadSchema.safeParse(req.body);
+        if (!parsed.success) {
+            return res.status(400).json({ error: 'INVALID_TELEMETRY_PAYLOAD', details: parsed.error.issues });
+        }
+
+        const nowMs = nowFn();
+        const data = parsed.data;
+        const device = store.getDevice(data.deviceId);
+        let signatureStatus = 'unauthenticated';
+
+        if (device && !device.revoked && data.signature && data.signature_pqc) {
+            const signable = {
+                aiAnomalyScore: data.aiAnomalyScore ?? 0,
+                deviceId: data.deviceId,
+                latitude: data.latitude,
+                longitude: data.longitude,
+                peakFrequencyHz: data.peakFrequencyHz ?? 0,
+                timestamp: data.timestamp,
+            };
+            const canonicalBytes = canonicalizeJsonBytes(signable);
+            let ecValid = false;
+            let pqcValid = false;
+            try {
+                ecValid = crypto.verify(
+                    'sha256',
+                    canonicalBytes,
+                    device.ecPublicKeyPem,
+                    Buffer.from(data.signature, 'base64')
+                );
+                const pqcSigBytes = Buffer.from(data.signature_pqc, 'base64');
+                if (pqcSigBytes.length === ML_DSA_65_SIGNATURE_BYTES) {
+                    const ml_dsa65 = await getMlDsa65();
+                    pqcValid = ml_dsa65.verify(
+                        pqcSigBytes,
+                        canonicalBytes,
+                        Buffer.from(device.pqcPublicKeyB64, 'base64')
+                    );
+                }
+            } catch {
+                ecValid = false;
+                pqcValid = false;
+            }
+            if (!ecValid || !pqcValid) {
+                return res.status(403).json({ error: 'INVALID_TELEMETRY_SIGNATURE' });
+            }
+            signatureStatus = 'ecdsa+ml-dsa-65-verified';
+            store.touchDeviceLastSeen(data.deviceId, nowMs);
+        } else {
+            // Allow mobile web companion or dev node when READ_API_TOKEN matches OR allowDevAttestation is enabled
+            const authHeader = req.headers.authorization || '';
+            const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+            const apiKeyToken = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : '';
+            const provided = bearerToken || apiKeyToken;
+            const hasReadAuth = Boolean(readApiToken) && constantTimeTokenMatch(provided, readApiToken);
+            if (!hasReadAuth && !allowDevAttestation) {
+                return res.status(403).json({ error: 'DEVICE_NOT_ENROLLED' });
+            }
+            signatureStatus = hasReadAuth ? 'operator-token-verified' : 'dev-mobile-session';
+        }
+
+        const sensorRef = deriveSensorRef(data.deviceId);
+        const anomalyScore = Number(data.aiAnomalyScore ?? 0);
+        const status = classifyRiskStage(anomalyScore);
+        const label = data.deviceLabel || data.deviceModel || sensorRef;
+
+        store.upsertLivePhone({
+            sensorRef,
+            deviceId: data.deviceId,
+            deviceLabel: label,
+            deviceModel: data.deviceModel || 'Android Edge Node',
+            sourceType: data.sourceType || 'android',
+            latitude: data.latitude,
+            longitude: data.longitude,
+            accuracyM: data.accuracyM ?? null,
+            speedMps: data.speedMps ?? 0,
+            bearing: data.bearing ?? 0,
+            batteryPct: data.batteryPct ?? null,
+            isSensing: data.isSensing !== false,
+            accelX: data.accelX ?? 0,
+            accelY: data.accelY ?? 0,
+            accelZ: data.accelZ ?? 0,
+            accelMag: data.accelMag ?? 0,
+            peakFrequencyHz: data.peakFrequencyHz ?? 0,
+            staLtaRatio: data.staLtaRatio ?? 1,
+            audioDb: data.audioDb ?? 0,
+            aiAnomalyScore: anomalyScore,
+            status,
+            peersCount: data.peersCount ?? 0,
+            signatureStatus,
+            lastSeenMs: nowMs,
+        });
+
+        const state = buildCommandState(
+            store.getPublicEvents(250),
+            store.getLivePhones(100),
+            store.getAllPhoneTrails(120)
+        );
+        io.emit('command:state', state);
+        io.emit('phones:update', { phones: state.phones, trails: state.trails });
+
+        const commands = store.popPhoneCommands(sensorRef);
+        return res.status(200).json({
+            ok: true,
+            sensorRef,
+            status,
+            signatureStatus,
+            serverTimeMs: nowMs,
+            commands,
+        });
+    });
+
+    app.get('/api/phones', requireReadAuth, (req, res) => {
+        const limit = Number(req.query.limit ?? 100);
+        res.json({
+            generatedAt: new Date().toISOString(),
+            phones: store.getLivePhones(Number.isFinite(limit) ? limit : 100),
+            trails: store.getAllPhoneTrails(120),
+        });
+    });
+
+    app.post('/api/phones/:sensorRef/command', requireReadAuth, (req, res) => {
+        const targetSensorRef = req.params.sensorRef;
+        const commandType = String(req.body?.commandType || 'PING').toUpperCase();
+        const allowedCommands = new Set(['PING', 'EVACUATE', 'DISASTER_MODE_ON', 'DISASTER_MODE_OFF']);
+        if (!allowedCommands.has(commandType)) {
+            return res.status(400).json({ error: 'INVALID_COMMAND_TYPE' });
+        }
+        const id = store.queuePhoneCommand(targetSensorRef, commandType, req.body?.payload || {}, nowFn());
+        io.emit('phone:command', { id, targetSensorRef, commandType, payload: req.body?.payload || {} });
+        return res.status(201).json({ queued: true, id, targetSensorRef, commandType });
+    });
+
+    app.get('/api/network-info', requireReadAuth, (req, res) => {
+        const interfaces = os.networkInterfaces();
+        const lanIps = [];
+        for (const [name, addrs] of Object.entries(interfaces)) {
+            for (const addr of addrs || []) {
+                if (addr.family === 'IPv4' && !addr.internal && !addr.address.startsWith('169.254.')) {
+                    lanIps.push({ interface: name, address: addr.address });
+                }
+            }
+        }
+        const port = server.address()?.port || Number(process.env.PORT || 4000);
+        res.json({
+            port,
+            lanIps,
+            gatewayUrls: lanIps.map((x) => `http://${x.address}:${port}`),
+            mobileWebUrls: lanIps.map((x) => `http://${x.address}:3000/mobile`),
+        });
     });
 
     // ---- Phase 7: Server-Derived Quality-Weighted Incentives & Anti-Gaming Analysis ----
@@ -883,7 +1138,14 @@ function createGatewayApp(options = {}) {
     app.use('/api', federatedRouter);
 
     io.on('connection', (socket) => {
-        socket.emit('command:state', buildCommandState(store.getPublicEvents(250)));
+        socket.emit(
+            'command:state',
+            buildCommandState(
+                store.getPublicEvents(250),
+                store.getLivePhones(100),
+                store.getAllPhoneTrails(120)
+            )
+        );
     });
 
     return { app, server, io, store };

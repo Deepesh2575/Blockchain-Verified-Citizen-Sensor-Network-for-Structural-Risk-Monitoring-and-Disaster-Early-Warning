@@ -7,6 +7,7 @@ import { bootstrapStaticLayers, syncCommandScene } from "./sceneSync";
 
 export type GlobeSelection =
   | { kind: "sensor"; payload: CommandState["sensors"][number] }
+  | { kind: "phone"; payload: NonNullable<CommandState["phones"]>[number] }
   | { kind: "structure"; payload: CommandState["structures"][number] }
   | { kind: "event"; payload: VerifiedEvent }
   | { kind: "camera"; payload: CommandState["cameras"][number] }
@@ -134,8 +135,11 @@ export default function CesiumGlobe({ state, layers, playbackMs, focusToken, onS
     if (kind === "structure") {
       const s = state.structures.find((x) => x.id === id);
       if (s) flyToLonLat(Cesium, viewer, s.lon, s.lat, 760);
+    } else if (kind === "phone") {
+      const p = state.phones?.find((x) => x.sensorRef === id);
+      if (p) flyToLonLat(Cesium, viewer, p.longitude, p.latitude, 520);
     }
-  }, [focusToken, state.structures]);
+  }, [focusToken, state.structures, state.phones]);
 
   useEffect(() => {
     const viewer = viewerRef.current;

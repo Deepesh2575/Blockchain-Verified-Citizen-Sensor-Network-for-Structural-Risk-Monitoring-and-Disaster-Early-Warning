@@ -13,6 +13,8 @@ export function applyLayerVisibility(
 ) {
   const map: Record<string, LayerId> = {
     sensor: "sensors",
+    phone: "sensors",
+    trail: "sensors",
     zone: "heatmap",
     structure: "structures",
     fabric: "structures",

@@ -77,9 +77,49 @@ export type CameraSite = {
   lon: number;
 };
 
+export type LivePhone = {
+  sensorRef: string;
+  deviceLabel: string;
+  deviceModel: string;
+  sourceType: "android" | "web-mobile" | "simulator" | string;
+  latitude: number;
+  longitude: number;
+  accuracyM?: number | null;
+  speedMps: number;
+  bearing: number;
+  batteryPct?: number | null;
+  isSensing: boolean;
+  accelX: number;
+  accelY: number;
+  accelZ: number;
+  accelMag: number;
+  peakFrequencyHz: number;
+  staLtaRatio: number;
+  audioDb: number;
+  aiAnomalyScore: number;
+  status: RiskStage | string;
+  peersCount: number;
+  signatureStatus: string;
+  lastSeen: string;
+  lastSeenMs: number;
+};
+
+export type TrailPoint = {
+  lat: number;
+  lon: number;
+  speedMps: number;
+  accelMag: number;
+  aiAnomalyScore: number;
+  status: RiskStage | string;
+  timestamp: string;
+  timestampMs: number;
+};
+
 export type CommandState = {
   generatedAt: string;
   sensors: SensorNode[];
+  phones?: LivePhone[];
+  trails?: Record<string, TrailPoint[]>;
   structures: StructureAsset[];
   events: VerifiedEvent[];
   correlations: CorrelationLink[];
@@ -87,6 +127,7 @@ export type CommandState = {
   stats: {
     eventCount: number;
     sensorCount: number;
+    phoneCount?: number;
     criticalCount: number;
   };
 };

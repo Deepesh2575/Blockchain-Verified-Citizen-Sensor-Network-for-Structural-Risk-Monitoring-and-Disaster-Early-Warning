@@ -171,6 +171,79 @@
                 </LinearLayout>
             </LinearLayout>
 
+            <!-- Live Gateway Link & GPS Trace Status -->
+            <com.google.android.material.card.MaterialCardView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:cardBackgroundColor="@color/cardBackground"
+                app:cardCornerRadius="14dp"
+                app:strokeColor="@color/cardStroke"
+                app:strokeWidth="1dp"
+                android:layout_marginBottom="16dp">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical">
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+                            <TextView
+                                android:id="@+id/tvGatewayState"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="GATEWAY: READY"
+                                android:textColor="@color/colorPrimary"
+                                android:textSize="11sp"
+                                android:fontFamily="sans-serif-black" />
+                            <TextView
+                                android:id="@+id/tvGatewayUrl"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="http://10.0.2.2:4000"
+                                android:textColor="@color/textSecondary"
+                                android:textSize="11sp"
+                                android:fontFamily="monospace" />
+                            <TextView
+                                android:id="@+id/tvGpsCoords"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="GPS: Waiting for fix..."
+                                android:textColor="@color/colorAccent"
+                                android:textSize="10sp"
+                                android:fontFamily="monospace"
+                                android:layout_marginTop="2dp" />
+                        </LinearLayout>
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnConfigGateway"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="36dp"
+                            android:text="SERVER"
+                            android:textSize="10sp"
+                            android:textColor="@color/colorPrimary"
+                            app:strokeColor="@color/colorPrimary"
+                            android:layout_marginEnd="6dp" />
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnTestQuake"
+                            style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="36dp"
+                            android:text="TEST ALERT"
+                            android:textSize="10sp"
+                            android:textColor="#FF5252"
+                            app:strokeColor="#FF5252" />
+                    </LinearLayout>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
             <!-- Accelerometer Card -->
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"

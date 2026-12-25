@@ -190,6 +190,71 @@ export function syncCommandScene(
     }
   });
 
+  // Live traced phones and their GPS movement trails
+  (state.phones || []).forEach((phone) => {
+    const phoneId = `phone:${phone.sensorRef}`;
+    visibleIds.add(phoneId);
+    const color = stageColor(Cesium, (phone.status as RiskStage) || "NORMAL");
+    const labelText = `${phone.deviceLabel} · ${phone.batteryPct !== null && phone.batteryPct !== undefined ? `${phone.batteryPct}%` : ""} (${phone.status})`;
+    const existingPhone = viewer.entities.getById(phoneId);
+    if (!existingPhone) {
+      viewer.entities.add({
+        id: phoneId,
+        position: Cesium.Cartesian3.fromDegrees(phone.longitude, phone.latitude, 32),
+        point: {
+          pixelSize: new Cesium.CallbackProperty(() => pulseSize(phone.status === "CRITICAL" ? 16 : 12), false),
+          color,
+          outlineColor: Cesium.Color.WHITE,
+          outlineWidth: 2,
+        },
+        label: {
+          text: labelText,
+          font: "11px monospace",
+          fillColor: Cesium.Color.WHITE,
+          showBackground: true,
+          backgroundColor: Cesium.Color.fromCssColorString("#041018").withAlpha(0.85),
+          pixelOffset: new Cesium.Cartesian2(0, -20),
+          disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        },
+        properties: { kind: "phone", payload: phone },
+      });
+    } else {
+      existingPhone.position = new Cesium.ConstantPositionProperty(
+        Cesium.Cartesian3.fromDegrees(phone.longitude, phone.latitude, 32),
+      );
+      if (existingPhone.point) existingPhone.point.color = new Cesium.ConstantProperty(color);
+      if (existingPhone.label) existingPhone.label.text = new Cesium.ConstantProperty(labelText);
+      if (existingPhone.properties) existingPhone.properties.payload = new Cesium.ConstantProperty(phone);
+    }
+
+    const trail = state.trails?.[phone.sensorRef] || [];
+    if (trail.length >= 2) {
+      const trailId = `trail:${phone.sensorRef}`;
+      visibleIds.add(trailId);
+      const flatCoords: number[] = [];
+      for (const pt of trail) {
+        flatCoords.push(pt.lon, pt.lat, 12);
+      }
+      const positions = Cesium.Cartesian3.fromDegreesArrayHeights(flatCoords);
+      const existingTrail = viewer.entities.getById(trailId);
+      if (!existingTrail) {
+        viewer.entities.add({
+          id: trailId,
+          polyline: {
+            positions,
+            width: 3,
+            material: new Cesium.PolylineGlowMaterialProperty({
+              glowPower: 0.35,
+              color: color.withAlpha(0.9),
+            }),
+          },
+        });
+      } else if (existingTrail.polyline) {
+        existingTrail.polyline.positions = new Cesium.ConstantProperty(positions);
+      }
+    }
+  });
+
   events.slice(-80).forEach((evt) => {
     const id = `event:${evt.eventId}`;
     visibleIds.add(id);
@@ -275,7 +340,7 @@ export function syncCommandScene(
   for (const entity of [...viewer.entities.values]) {
     const prefix = String(entity.id).split(":")[0];
     if (prefix === "fabric") continue;
-    if (!visibleIds.has(String(entity.id)) && ["sensor", "event", "corr", "zone", "structure", "cam"].includes(prefix)) {
+    if (!visibleIds.has(String(entity.id)) && ["sensor", "phone", "trail", "event", "corr", "zone", "structure", "cam"].includes(prefix)) {
       viewer.entities.remove(entity);
     }
   }

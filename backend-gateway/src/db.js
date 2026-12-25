@@ -133,6 +133,58 @@ class GatewayStore {
 
             CREATE INDEX IF NOT EXISTS idx_reward_key_time ON reward_ledger(ec_public_key_sha256, created_at_ms DESC);
             CREATE INDEX IF NOT EXISTS idx_reward_sensor_ref ON reward_ledger(sensor_ref);
+
+            CREATE TABLE IF NOT EXISTS live_phones (
+                sensor_ref TEXT PRIMARY KEY,
+                device_id TEXT UNIQUE NOT NULL,
+                device_label TEXT NOT NULL,
+                device_model TEXT NOT NULL,
+                source_type TEXT NOT NULL DEFAULT 'android',
+                latitude REAL NOT NULL,
+                longitude REAL NOT NULL,
+                accuracy_m REAL,
+                speed_mps REAL DEFAULT 0,
+                bearing REAL DEFAULT 0,
+                battery_pct INTEGER,
+                is_sensing INTEGER NOT NULL DEFAULT 1,
+                accel_x REAL DEFAULT 0,
+                accel_y REAL DEFAULT 0,
+                accel_z REAL DEFAULT 0,
+                accel_mag REAL DEFAULT 0,
+                peak_freq_hz REAL DEFAULT 0,
+                sta_lta_ratio REAL DEFAULT 1,
+                audio_db REAL DEFAULT 0,
+                ai_anomaly_score REAL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'NORMAL',
+                peers_count INTEGER DEFAULT 0,
+                signature_status TEXT NOT NULL DEFAULT 'attested',
+                last_seen_ms INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS phone_trails (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sensor_ref TEXT NOT NULL,
+                latitude REAL NOT NULL,
+                longitude REAL NOT NULL,
+                speed_mps REAL DEFAULT 0,
+                accel_mag REAL DEFAULT 0,
+                ai_anomaly_score REAL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'NORMAL',
+                timestamp_ms INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_phone_trails_ref_time ON phone_trails(sensor_ref, timestamp_ms DESC);
+
+            CREATE TABLE IF NOT EXISTS phone_commands (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                target_sensor_ref TEXT NOT NULL,
+                command_type TEXT NOT NULL,
+                payload_json TEXT,
+                created_at_ms INTEGER NOT NULL,
+                delivered INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_phone_commands_target ON phone_commands(target_sensor_ref, delivered);
         `);
 
         // Idempotent column migration for existing Phase 1 SQLite files
@@ -682,6 +734,231 @@ class GatewayStore {
             leaderboard,
             recentLedger: recentLedger.map((r) => ({ ...r, eligible: r.eligible === 1 })),
         };
+    }
+
+    upsertLivePhone(phone) {
+        this.db.exec('BEGIN IMMEDIATE');
+        try {
+            this.db.prepare(`
+                INSERT INTO live_phones (
+                    sensor_ref, device_id, device_label, device_model, source_type,
+                    latitude, longitude, accuracy_m, speed_mps, bearing, battery_pct,
+                    is_sensing, accel_x, accel_y, accel_z, accel_mag, peak_freq_hz,
+                    sta_lta_ratio, audio_db, ai_anomaly_score, status, peers_count,
+                    signature_status, last_seen_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(sensor_ref) DO UPDATE SET
+                    device_id = excluded.device_id,
+                    device_label = excluded.device_label,
+                    device_model = excluded.device_model,
+                    source_type = excluded.source_type,
+                    latitude = excluded.latitude,
+                    longitude = excluded.longitude,
+                    accuracy_m = excluded.accuracy_m,
+                    speed_mps = excluded.speed_mps,
+                    bearing = excluded.bearing,
+                    battery_pct = excluded.battery_pct,
+                    is_sensing = excluded.is_sensing,
+                    accel_x = excluded.accel_x,
+                    accel_y = excluded.accel_y,
+                    accel_z = excluded.accel_z,
+                    accel_mag = excluded.accel_mag,
+                    peak_freq_hz = excluded.peak_freq_hz,
+                    sta_lta_ratio = excluded.sta_lta_ratio,
+                    audio_db = excluded.audio_db,
+                    ai_anomaly_score = excluded.ai_anomaly_score,
+                    status = excluded.status,
+                    peers_count = excluded.peers_count,
+                    signature_status = excluded.signature_status,
+                    last_seen_ms = excluded.last_seen_ms
+            `).run(
+                phone.sensorRef,
+                phone.deviceId,
+                phone.deviceLabel,
+                phone.deviceModel,
+                phone.sourceType || 'android',
+                phone.latitude,
+                phone.longitude,
+                phone.accuracyM ?? null,
+                phone.speedMps ?? 0,
+                phone.bearing ?? 0,
+                phone.batteryPct ?? null,
+                phone.isSensing ? 1 : 0,
+                phone.accelX ?? 0,
+                phone.accelY ?? 0,
+                phone.accelZ ?? 0,
+                phone.accelMag ?? 0,
+                phone.peakFrequencyHz ?? 0,
+                phone.staLtaRatio ?? 1,
+                phone.audioDb ?? 0,
+                phone.aiAnomalyScore ?? 0,
+                phone.status || 'NORMAL',
+                phone.peersCount ?? 0,
+                phone.signatureStatus || 'attested',
+                phone.lastSeenMs
+            );
+
+            // Append trail point if moved >= ~1.5m or >= 5s since last trail point, or status escalated
+            const lastTrail = this.db.prepare(`
+                SELECT latitude, longitude, status, timestamp_ms AS timestampMs
+                FROM phone_trails
+                WHERE sensor_ref = ?
+                ORDER BY id DESC
+                LIMIT 1
+            `).get(phone.sensorRef);
+
+            const shouldAppend = !lastTrail ||
+                Math.abs(lastTrail.latitude - phone.latitude) > 0.000015 ||
+                Math.abs(lastTrail.longitude - phone.longitude) > 0.000015 ||
+                lastTrail.status !== phone.status ||
+                (phone.lastSeenMs - lastTrail.timestampMs) >= 5000;
+
+            if (shouldAppend) {
+                this.db.prepare(`
+                    INSERT INTO phone_trails (
+                        sensor_ref, latitude, longitude, speed_mps, accel_mag,
+                        ai_anomaly_score, status, timestamp_ms
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                `).run(
+                    phone.sensorRef,
+                    phone.latitude,
+                    phone.longitude,
+                    phone.speedMps ?? 0,
+                    phone.accelMag ?? 0,
+                    phone.aiAnomalyScore ?? 0,
+                    phone.status || 'NORMAL',
+                    phone.lastSeenMs
+                );
+
+                // Keep bounded trail (latest 150 points per phone)
+                this.db.prepare(`
+                    DELETE FROM phone_trails
+                    WHERE sensor_ref = ?
+                      AND id NOT IN (
+                        SELECT id FROM phone_trails
+                        WHERE sensor_ref = ?
+                        ORDER BY id DESC
+                        LIMIT 150
+                      )
+                `).run(phone.sensorRef, phone.sensorRef);
+            }
+
+            this.db.exec('COMMIT');
+        } catch (err) {
+            this.db.exec('ROLLBACK');
+            throw err;
+        }
+    }
+
+    getLivePhones(limit = 100) {
+        const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+        const rows = this.db.prepare(`
+            SELECT
+                sensor_ref AS sensorRef,
+                device_label AS deviceLabel,
+                device_model AS deviceModel,
+                source_type AS sourceType,
+                latitude,
+                longitude,
+                accuracy_m AS accuracyM,
+                speed_mps AS speedMps,
+                bearing,
+                battery_pct AS batteryPct,
+                is_sensing AS isSensing,
+                accel_x AS accelX,
+                accel_y AS accelY,
+                accel_z AS accelZ,
+                accel_mag AS accelMag,
+                peak_freq_hz AS peakFrequencyHz,
+                sta_lta_ratio AS staLtaRatio,
+                audio_db AS audioDb,
+                ai_anomaly_score AS aiAnomalyScore,
+                status,
+                peers_count AS peersCount,
+                signature_status AS signatureStatus,
+                last_seen_ms AS lastSeenMs
+            FROM live_phones
+            ORDER BY last_seen_ms DESC
+            LIMIT ?
+        `).all(safeLimit);
+
+        return rows.map((r) => ({
+            ...r,
+            isSensing: r.isSensing === 1,
+            lastSeen: new Date(r.lastSeenMs).toISOString(),
+        }));
+    }
+
+    getAllPhoneTrails(limitPerPhone = 120) {
+        const safeLimit = Math.max(1, Math.min(200, Math.floor(limitPerPhone)));
+        const rows = this.db.prepare(`
+            SELECT
+                sensor_ref AS sensorRef,
+                latitude,
+                longitude,
+                speed_mps AS speedMps,
+                accel_mag AS accelMag,
+                ai_anomaly_score AS aiAnomalyScore,
+                status,
+                timestamp_ms AS timestampMs
+            FROM phone_trails
+            ORDER BY id ASC
+        `).all();
+
+        const trails = {};
+        for (const row of rows) {
+            if (!trails[row.sensorRef]) trails[row.sensorRef] = [];
+            trails[row.sensorRef].push({
+                lat: row.latitude,
+                lon: row.longitude,
+                speedMps: row.speedMps,
+                accelMag: row.accelMag,
+                aiAnomalyScore: row.aiAnomalyScore,
+                status: row.status,
+                timestamp: new Date(row.timestampMs).toISOString(),
+                timestampMs: row.timestampMs,
+            });
+        }
+        for (const ref of Object.keys(trails)) {
+            if (trails[ref].length > safeLimit) {
+                trails[ref] = trails[ref].slice(-safeLimit);
+            }
+        }
+        return trails;
+    }
+
+    queuePhoneCommand(targetSensorRef, commandType, payload = {}, nowMs = Date.now()) {
+        const info = this.db.prepare(`
+            INSERT INTO phone_commands (target_sensor_ref, command_type, payload_json, created_at_ms, delivered)
+            VALUES (?, ?, ?, ?, 0)
+        `).run(targetSensorRef, commandType, JSON.stringify(payload || {}), nowMs);
+        return Number(info.lastInsertRowid);
+    }
+
+    popPhoneCommands(sensorRef) {
+        const rows = this.db.prepare(`
+            SELECT id, target_sensor_ref AS targetSensorRef, command_type AS commandType, payload_json AS payloadJson, created_at_ms AS createdAtMs
+            FROM phone_commands
+            WHERE delivered = 0 AND (target_sensor_ref = ? OR target_sensor_ref = 'all')
+            ORDER BY id ASC
+        `).all(sensorRef);
+
+        if (rows.length > 0) {
+            const directIds = rows.filter((r) => r.targetSensorRef === sensorRef).map((r) => r.id);
+            for (const id of directIds) {
+                this.db.prepare('UPDATE phone_commands SET delivered = 1 WHERE id = ?').run(id);
+            }
+            // For 'all' broadcast commands, mark delivered if older than 15s, or return recent ones once per phone
+            // Keep simple: mark delivered after 15s cleanup
+            this.db.prepare("DELETE FROM phone_commands WHERE target_sensor_ref = 'all' AND created_at_ms < ?").run(Date.now() - 15000);
+        }
+
+        return rows.map((r) => ({
+            id: r.id,
+            commandType: r.commandType,
+            payload: r.payloadJson ? JSON.parse(r.payloadJson) : {},
+            createdAtMs: r.createdAtMs,
+        }));
     }
 
     close() {
