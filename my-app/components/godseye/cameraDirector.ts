@@ -15,6 +15,7 @@ export function applyLayerVisibility(
     sensor: "sensors",
     phone: "sensors",
     trail: "sensors",
+    cluster: "sensors",
     zone: "heatmap",
     structure: "structures",
     fabric: "structures",

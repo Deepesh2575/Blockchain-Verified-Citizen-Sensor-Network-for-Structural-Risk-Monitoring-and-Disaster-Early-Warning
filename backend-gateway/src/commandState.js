@@ -70,7 +70,7 @@ function attachStructure(event) {
  * Builds the public/dashboard command state from coarsened, pseudonymized public events.
  * Raw deviceId and exact coordinates are never included in this projection.
  */
-function buildCommandState(publicEvents, livePhones = [], phoneTrails = {}) {
+function buildCommandState(publicEvents, livePhones = [], phoneTrails = {}, extras = {}) {
     const events = (publicEvents || []).slice(-250);
     const sensorsByRef = new Map();
 
@@ -160,6 +160,10 @@ function buildCommandState(publicEvents, livePhones = [], phoneTrails = {}) {
         sensors: Array.from(sensorsByRef.values()),
         phones: livePhones || [],
         trails: phoneTrails || {},
+        clusters: extras.clusters || [],
+        fleetSummary: extras.fleetSummary || null,
+        alerts: extras.alerts || [],
+        serverHealth: extras.serverHealth || null,
         structures,
         events: events.map((evt) => ({
             ...evt,

@@ -159,6 +159,14 @@ class GatewaySyncManager(
                 val enrollResp = postJson("$baseUrl/api/devices/enroll", enrollJson.toString())
                 if (enrollResp.code in 200..299) {
                     cryptoSigner.markEnrolled(deviceId, epoch)
+                    try {
+                        val ticket = JSONObject(enrollResp.body).optString("authTicket", "")
+                        if (ticket.isNotEmpty()) {
+                            prefs.edit().putString("auth_ticket_${deviceId}_$epoch", ticket).apply()
+                        }
+                    } catch (_: Exception) {
+                        // Ignore optional authTicket parse failure
+                    }
                     Log.i(TAG, "Device enrolled for epoch $epoch")
                     return@withContext true
                 }
@@ -171,15 +179,53 @@ class GatewaySyncManager(
             }
         }
 
+    suspend fun startSession(
+        sessionId: String,
+        deviceLabel: String,
+        deviceModel: String,
+        latitude: Double? = null,
+        longitude: Double? = null
+    ) = withContext(Dispatchers.IO) {
+        val nowMs = System.currentTimeMillis()
+        val epoch = deviceIdProvider.currentEpoch(nowMs)
+        val deviceId = deviceIdProvider.getOrCreateDeviceId(nowMs)
+        val ticket = prefs.getString("auth_ticket_${deviceId}_$epoch", null)
+        try {
+            val body = JSONObject().apply {
+                put("deviceId", deviceId)
+                put("sessionId", sessionId)
+                put("deviceLabel", deviceLabel.take(64))
+                put("deviceModel", deviceModel.take(64))
+                put("sourceType", "android")
+                if (latitude != null) put("latitude", latitude)
+                if (longitude != null) put("longitude", longitude)
+                if (!ticket.isNullOrEmpty()) put("authTicket", ticket)
+            }.toString()
+            postJson("${getGatewayUrl()}/api/sessions/start", body)
+        } catch (_: Exception) {
+            // Heartbeat auto-opens session if offline during start
+        }
+    }
+
+    suspend fun endSession(sessionId: String) = withContext(Dispatchers.IO) {
+        try {
+            val body = JSONObject().put("sessionId", sessionId).toString()
+            postJson("${getGatewayUrl()}/api/sessions/end", body)
+        } catch (_: Exception) {
+            // Server idle TTL expires stale sessions automatically
+        }
+    }
+
     /**
      * Streams live GPS location, accelerometer, frequency, battery, and anomaly state
-     * every ~2 seconds for real-time multi-phone tracing on the Command Center map.
+     * with adaptive cadence for real-time multi-phone tracing on the Command Center map.
      */
     suspend fun sendLiveTelemetry(
         deviceLabel: String,
         deviceModel: String,
         latitude: Double,
         longitude: Double,
+        sessionId: String? = null,
         accuracyM: Float? = null,
         speedMps: Float = 0f,
         bearing: Float = 0f,
@@ -202,9 +248,12 @@ class GatewaySyncManager(
 
         try {
             val enrolled = ensureEnrolled(startedAt)
+            val cachedTicket = prefs.getString("auth_ticket_${deviceId}_$epoch", null)
 
             val json = JSONObject().apply {
                 put("deviceId", deviceId)
+                if (!sessionId.isNullOrBlank()) put("sessionId", sessionId)
+                if (!cachedTicket.isNullOrBlank()) put("authTicket", cachedTicket)
                 put("deviceLabel", deviceLabel.take(64))
                 put("deviceModel", deviceModel.take(64))
                 put("sourceType", "android")
@@ -227,7 +276,7 @@ class GatewaySyncManager(
                 put("peersCount", peersCount)
             }
 
-            if (enrolled) {
+            if (enrolled && cachedTicket.isNullOrBlank()) {
                 val signableMap = linkedMapOf<String, Any?>(
                     "aiAnomalyScore" to aiAnomalyScore.toDouble().coerceIn(0.0, 1.0),
                     "deviceId" to deviceId,

@@ -255,6 +255,42 @@ export function syncCommandScene(
     }
   });
 
+  // Regional Spatial Geohash Clusters (supports lakhs / 1M+ connected devices globally)
+  (state.clusters || []).forEach((cluster) => {
+    const cId = `cluster:${cluster.clusterId}`;
+    visibleIds.add(cId);
+    const color = stageColor(Cesium, (cluster.status as RiskStage) || "NORMAL");
+    const countLabel =
+      cluster.connectedDevices >= 1000
+        ? `${(cluster.connectedDevices / 1000).toFixed(1)}K`
+        : `${cluster.connectedDevices}`;
+    const labelText = `${cluster.cityName} · ${countLabel} live${cluster.isSimulated ? " [SIM]" : ""}`;
+    const existing = viewer.entities.getById(cId);
+    if (!existing) {
+      viewer.entities.add({
+        id: cId,
+        position: Cesium.Cartesian3.fromDegrees(cluster.longitude, cluster.latitude, 60),
+        point: {
+          pixelSize: Math.min(26, 10 + Math.log10(Math.max(10, cluster.connectedDevices)) * 3),
+          color: color.withAlpha(0.85),
+          outlineColor: Cesium.Color.WHITE,
+          outlineWidth: 2,
+        },
+        label: {
+          text: labelText,
+          font: "11px monospace",
+          fillColor: Cesium.Color.fromCssColorString("#e2e8f0"),
+          showBackground: true,
+          backgroundColor: Cesium.Color.fromCssColorString("#041018").withAlpha(0.82),
+          pixelOffset: new Cesium.Cartesian2(0, -22),
+          scaleByDistance: new Cesium.NearFarScalar(2e5, 1, 1.2e7, 0.4),
+        },
+      });
+    } else if (existing.label) {
+      existing.label.text = new Cesium.ConstantProperty(labelText);
+    }
+  });
+
   events.slice(-80).forEach((evt) => {
     const id = `event:${evt.eventId}`;
     visibleIds.add(id);
@@ -340,7 +376,7 @@ export function syncCommandScene(
   for (const entity of [...viewer.entities.values]) {
     const prefix = String(entity.id).split(":")[0];
     if (prefix === "fabric") continue;
-    if (!visibleIds.has(String(entity.id)) && ["sensor", "phone", "trail", "event", "corr", "zone", "structure", "cam"].includes(prefix)) {
+    if (!visibleIds.has(String(entity.id)) && ["sensor", "phone", "trail", "cluster", "event", "corr", "zone", "structure", "cam"].includes(prefix)) {
       viewer.entities.remove(entity);
     }
   }

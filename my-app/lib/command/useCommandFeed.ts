@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 import { eventsToCommandState } from "./normalize";
-import type { CommandState, VerifiedEvent } from "./types";
+import type { CommandState, FleetDelta, VerifiedEvent } from "./types";
 import { gatewayAuthHeaders, gatewayOrigin, gatewayToken } from "./gateway";
 
 export function useCommandFeed(liveEvents: VerifiedEvent[]) {
@@ -50,6 +50,27 @@ export function useCommandFeed(liveEvents: VerifiedEvent[]) {
       });
       socket.on("command:state", (data: CommandState) => {
         setRemote(data);
+        setConnected(true);
+        setTransport("socket");
+      });
+      socket.on("fleet:delta", (delta: FleetDelta) => {
+        setRemote((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            generatedAt: delta.generatedAt,
+            fleetSummary: delta.fleetSummary,
+            clusters: delta.clusters,
+            alerts: delta.alerts,
+            serverHealth: delta.serverHealth,
+            phones: delta.phones,
+            trails: delta.trails,
+            stats: {
+              ...prev.stats,
+              phoneCount: delta.phones.length,
+            },
+          };
+        });
         setConnected(true);
         setTransport("socket");
       });

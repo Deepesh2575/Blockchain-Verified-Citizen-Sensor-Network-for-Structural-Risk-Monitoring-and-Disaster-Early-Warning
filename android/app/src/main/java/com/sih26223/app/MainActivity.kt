@@ -57,6 +57,7 @@ class MainActivity : AppCompatActivity() {
 
     private var isSensing = false
     private var lastUiUpdateTime = 0L
+    private var currentSessionId: String? = null
 
     @Volatile
     private var latestAccelX = 0f
@@ -274,6 +275,11 @@ class MainActivity : AppCompatActivity() {
 
             sensingLayer.start()
             localNetworkScanner.startScanning()
+            val sid = java.util.UUID.randomUUID().toString()
+            currentSessionId = sid
+            uiScope.launch(Dispatchers.IO) {
+                gatewaySyncManager.startSession(sid, deviceModelName, deviceModelName)
+            }
             startStreamCollectors()
         }
     }
@@ -320,7 +326,7 @@ class MainActivity : AppCompatActivity() {
                         "GPS: %.5f, %.5f (%.1f m/s)",
                         features.latitude,
                         features.longitude,
-                        features.gnssSpeedMps ?: 0f
+                        features.speedMps ?: 0f
                     )
                 } else {
                     binding.tvGpsCoords.text = "GPS: Acquiring fix (default 28.6139, 77.2090)..."
@@ -376,8 +382,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // 5. Continuous 2-second Live Multi-Phone Location & Telemetry Streaming Loop
+        // 5. Continuous Adaptive Live Multi-Phone Location & Telemetry Loop (with backoff + jitter)
         collectorJobs += uiScope.launch(Dispatchers.IO) {
+            var errorBackoffMs = 2000L
             while (isActive && isSensing) {
                 val f = latestFeatures
                 val lat = f?.latitude ?: 28.6139
@@ -388,6 +395,7 @@ class MainActivity : AppCompatActivity() {
                     ).toFloat()
                 val staLta = f?.staLtaRatio ?: 1.0f
                 val peakHz = f?.peakFrequencyHz ?: 0f
+                val speed = f?.speedMps ?: 0f
                 val score = ((staLta - 1.0f) / 4.0f).coerceIn(0.05f, 0.99f)
                 val peers = localNetworkScanner.getDiscoveredDevices().size
 
@@ -396,8 +404,9 @@ class MainActivity : AppCompatActivity() {
                     deviceModel = deviceModelName,
                     latitude = lat,
                     longitude = lon,
-                    accuracyM = f?.gnssAccuracyM,
-                    speedMps = f?.gnssSpeedMps ?: 0f,
+                    sessionId = currentSessionId,
+                    accuracyM = f?.gpsAccuracyM,
+                    speedMps = speed,
                     batteryPct = getBatteryPct(),
                     isSensing = true,
                     accelX = latestAccelX,
@@ -423,7 +432,15 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                delay(2000L)
+                val nextDelayMs = if (res.ok) {
+                    errorBackoffMs = 2000L
+                    if (score >= 0.35f || staLta >= 1.8f || speed > 0.5f) 2000L else 8000L
+                } else {
+                    val d = errorBackoffMs + (Math.random() * 1000).toLong()
+                    errorBackoffMs = (errorBackoffMs * 2).coerceAtMost(30_000L)
+                    d
+                }
+                delay(nextDelayMs)
             }
         }
     }
@@ -476,6 +493,10 @@ class MainActivity : AppCompatActivity() {
         stopStreamCollectors()
         sensingLayer.stop()
         localNetworkScanner.stopScanning()
+        currentSessionId?.let { sid ->
+            currentSessionId = null
+            uiScope.launch(Dispatchers.IO) { gatewaySyncManager.endSession(sid) }
+        }
 
         binding.btnToggleSensing.text = "START SENSING"
         binding.btnToggleSensing.backgroundTintList =

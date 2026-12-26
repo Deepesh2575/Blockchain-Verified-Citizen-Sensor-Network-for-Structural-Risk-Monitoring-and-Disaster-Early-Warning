@@ -115,11 +115,97 @@ export type TrailPoint = {
   timestampMs: number;
 };
 
+export type FleetSummary = {
+  registeredUsers: number;
+  enrolledDevices: number;
+  activeSessions: number;
+  connectedDevices: number;
+  sensingDevices: number;
+  activeAlerts: number;
+  simulatedUsers: number;
+  livePhysicalDevices: number;
+};
+
+export type RegionalCluster = {
+  clusterId: string;
+  geohash: string;
+  cityName: string;
+  latitude: number;
+  longitude: number;
+  registeredUsers: number;
+  activeSessions: number;
+  connectedDevices: number;
+  criticalCount: number;
+  warningCount: number;
+  maxAnomaly: number;
+  avgAccelMag: number;
+  status: RiskStage | string;
+  isSimulated: boolean;
+};
+
+export type FleetAlert = {
+  alertId: string;
+  eventId?: string | null;
+  sensorRef: string;
+  category: string;
+  severity: RiskStage | string;
+  title: string;
+  message: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  geohash?: string | null;
+  acknowledged: boolean;
+  createdAt: string;
+};
+
+export type ServerHealth = {
+  status: string;
+  databaseReady: boolean;
+  uptimeSeconds: number;
+  wsClients: number;
+  httpRequestsTotal: number;
+  httpErrorsTotal: number;
+  ingestRequestsTotal: number;
+  ingestFailuresTotal: number;
+  averageRequestLatencyMs: number;
+  heapUsedMb: number;
+  rssMb: number;
+  storedEvents: number;
+};
+
+export type DeviceSession = {
+  sessionId: string;
+  sensorRef: string;
+  userId?: string | null;
+  deviceLabel: string;
+  deviceModel: string;
+  sourceType: string;
+  startedAt: string;
+  lastHeartbeat: string;
+  endedAt?: string | null;
+  state: "ACTIVE" | "ENDED";
+  packetsCount: number;
+};
+
+export type FleetDelta = {
+  generatedAt: string;
+  fleetSummary: FleetSummary;
+  clusters: RegionalCluster[];
+  alerts: FleetAlert[];
+  serverHealth: ServerHealth;
+  phones: LivePhone[];
+  trails: Record<string, TrailPoint[]>;
+};
+
 export type CommandState = {
   generatedAt: string;
   sensors: SensorNode[];
   phones?: LivePhone[];
   trails?: Record<string, TrailPoint[]>;
+  clusters?: RegionalCluster[];
+  fleetSummary?: FleetSummary | null;
+  alerts?: FleetAlert[];
+  serverHealth?: ServerHealth | null;
   structures: StructureAsset[];
   events: VerifiedEvent[];
   correlations: CorrelationLink[];

@@ -54,7 +54,7 @@ import { gatewayAuthHeaders, gatewayOrigin } from "@/lib/command/gateway";
 import { fetchAndVerifyEventProof, type MerkleProofBundle } from "@/lib/merkleVerify";
 import type { GlobeSelection } from "@/components/godseye/CesiumGlobe";
 import MultiPhoneTracker from "@/components/MultiPhoneTracker";
-import { DEFAULT_LAYERS, type LayerId } from "@/lib/command/types";
+import { DEFAULT_LAYERS, type DeviceSession, type LayerId } from "@/lib/command/types";
 import { CARTO_DARK_STYLE_URL, OFFLINE_DARK_MAP_STYLE } from "@/lib/command/mapStyle";
 
 const emptySubscribe = () => () => {};
@@ -372,6 +372,53 @@ export default function DisasterCommandCenter() {
   const { state: commandState, connected: gatewayConnected } = useCommandFeed(verifiedEventsNormalized);
   const livePhones = commandState.phones || [];
   const phoneTrails = commandState.trails || {};
+  const fleetSummary = commandState.fleetSummary;
+  const serverHealth = commandState.serverHealth;
+  const liveAlerts = commandState.alerts || [];
+  const regionalClusters = commandState.clusters || [];
+
+  const [sessionsList, setSessionsList] = useState<DeviceSession[]>([]);
+  const [deviceStatusFilter, setDeviceStatusFilter] = useState<string>("ALL");
+  const [deviceSearchQuery, setDeviceSearchQuery] = useState<string>("");
+  const [scaleSimBusy, setScaleSimBusy] = useState(false);
+
+  const loadSessions = async () => {
+    try {
+      const res = await fetch(`${gatewayOrigin()}/api/fleet/sessions?limit=50`, {
+        headers: gatewayAuthHeaders(),
+      });
+      if (res.ok) {
+        const body = await res.json();
+        if (Array.isArray(body.sessions)) setSessionsList(body.sessions);
+      }
+    } catch {
+      // Gateway offline
+    }
+  };
+
+  const handleAckAlert = async (alertId: string) => {
+    try {
+      await fetch(`${gatewayOrigin()}/api/alerts/${encodeURIComponent(alertId)}/ack`, {
+        method: "POST",
+        headers: gatewayAuthHeaders(),
+      });
+    } catch {
+      // Ignore if offline
+    }
+  };
+
+  const handleToggleScaleSim = async (enable: boolean) => {
+    setScaleSimBusy(true);
+    try {
+      await fetch(`${gatewayOrigin()}/api/fleet/simulate-scale`, {
+        method: "POST",
+        headers: { ...gatewayAuthHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({ action: enable ? "enable" : "clear" }),
+      });
+    } finally {
+      setScaleSimBusy(false);
+    }
+  };
 
   const hasCriticalEvent =
     liveEvents.some(evt => evt.status === "CRITICAL") ||
@@ -402,10 +449,12 @@ export default function DisasterCommandCenter() {
     fetchEvents();
     loadMerkleBatches();
     loadIncentiveState();
+    loadSessions();
     const interval = setInterval(() => {
       fetchEvents();
       loadMerkleBatches();
       loadIncentiveState();
+      loadSessions();
     }, 2500);
     return () => clearInterval(interval);
   }, []);
@@ -726,7 +775,54 @@ export default function DisasterCommandCenter() {
         {/* TAB 1: OVERVIEW & 3D DIGITAL TWIN */}
         {/* ------------------------------------------------------------- */}
         {activeTab === "OVERVIEW" && (
-          <div className="flex-1 p-6 grid grid-cols-12 grid-rows-[60%_40%] gap-6 overflow-hidden">
+          <div className="flex-1 p-5 flex flex-col gap-4 overflow-hidden">
+            {/* CENTRALIZED FLEET & SERVER HEALTH BAR */}
+            <div className="grid grid-cols-5 gap-3 shrink-0 font-mono text-xs">
+              <div className="bg-[#0B1120] border border-slate-800 rounded-lg px-4 py-2.5">
+                <div className="text-[10px] text-slate-400">REGISTERED USERS</div>
+                <div className="text-xl font-black text-white mt-0.5">
+                  {(fleetSummary?.registeredUsers ?? commandState.sensors.length).toLocaleString()}
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  Enrolled HW: {fleetSummary?.enrolledDevices ?? 0}
+                  {fleetSummary && fleetSummary.simulatedUsers > 0 ? " (incl. SIM)" : ""}
+                </div>
+              </div>
+              <div className="bg-[#0B1120] border border-slate-800 rounded-lg px-4 py-2.5">
+                <div className="text-[10px] text-slate-400">ACTIVE SESSIONS</div>
+                <div className="text-xl font-black text-cyan-400 mt-0.5">
+                  {(fleetSummary?.activeSessions ?? sessionsList.filter(s => s.state === "ACTIVE").length).toLocaleString()}
+                </div>
+                <div className="text-[10px] text-slate-500">Auth + sensing sessions</div>
+              </div>
+              <div className="bg-[#0B1120] border border-emerald-900/60 rounded-lg px-4 py-2.5">
+                <div className="text-[10px] text-slate-400">CONNECTED DEVICES</div>
+                <div className="text-xl font-black text-emerald-400 mt-0.5">
+                  {(fleetSummary?.connectedDevices ?? livePhones.length).toLocaleString()}
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  Physical live: {fleetSummary?.livePhysicalDevices ?? livePhones.length}
+                </div>
+              </div>
+              <div className="bg-[#0B1120] border border-red-900/50 rounded-lg px-4 py-2.5">
+                <div className="text-[10px] text-slate-400">ACTIVE ALERTS</div>
+                <div className={`text-xl font-black mt-0.5 ${(fleetSummary?.activeAlerts ?? liveAlerts.filter(a => !a.acknowledged).length) > 0 ? "text-red-400" : "text-slate-300"}`}>
+                  {(fleetSummary?.activeAlerts ?? liveAlerts.filter(a => !a.acknowledged).length).toLocaleString()}
+                </div>
+                <div className="text-[10px] text-slate-500">Consensus + tamper flags</div>
+              </div>
+              <div className="bg-[#0B1120] border border-slate-800 rounded-lg px-4 py-2.5">
+                <div className="text-[10px] text-slate-400">SERVER HEALTH</div>
+                <div className="text-sm font-bold text-green-400 mt-1">
+                  {serverHealth ? `${serverHealth.status.toUpperCase()} · ${serverHealth.averageRequestLatencyMs}ms` : gatewayConnected ? "ONLINE" : "CONNECTING"}
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  {serverHealth ? `WS:${serverHealth.wsClients} · ${serverHealth.heapUsedMb}MB · Up ${serverHealth.uptimeSeconds}s` : "SQLite WAL + Socket.IO"}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex-1 grid grid-cols-12 grid-rows-[58%_42%] gap-5 overflow-hidden">
             {/* 1. 3D DIGITAL TWIN (HERO SECTION) */}
             <div className="panel col-span-8 row-span-1 relative shadow-2xl border-cyan-900/50">
               <div className="panel-header absolute top-0 w-full z-10 border-b-0 bg-gradient-to-b from-[#0B1120] to-transparent">
@@ -887,6 +983,7 @@ export default function DisasterCommandCenter() {
                 </div>
               </div>
             </div>
+            </div>
           </div>
         )}
 
@@ -958,119 +1055,175 @@ export default function DisasterCommandCenter() {
         )}
 
         {/* ------------------------------------------------------------- */}
-        {/* TAB 3: LIVE CONNECTED PHONES & SENSORS PROFILER */}
+        {/* TAB 3: LIVE CONNECTED PHONES, SESSIONS & ALERTS */}
         {/* ------------------------------------------------------------- */}
         {activeTab === "SENSORS" && (
-          <div className="flex-1 p-6 flex flex-col gap-6 overflow-hidden">
-            <div className="panel-header border-b-0 flex justify-between items-center">
-              <span className="text-xs tracking-widest text-white/90">LIVE CONNECTED PHONES &amp; VERIFIED CITIZEN SENSORS</span>
-              <div className="flex items-center gap-3">
+          <div className="flex-1 p-6 flex flex-col gap-4 overflow-hidden">
+            <div className="panel-header border-b-0 flex flex-wrap justify-between items-center gap-3">
+              <span className="text-xs tracking-widest text-white/90">DEVICES, SESSIONS &amp; ACTIVE ALERTS MONITOR</span>
+              <div className="flex items-center gap-2 font-mono text-xs">
+                <input
+                  value={deviceSearchQuery}
+                  onChange={(e) => setDeviceSearchQuery(e.target.value)}
+                  placeholder="Search node, model, geohash..."
+                  className="bg-slate-900 border border-slate-700 rounded px-2.5 py-1 text-xs text-white w-52"
+                />
+                <select
+                  value={deviceStatusFilter}
+                  onChange={(e) => setDeviceStatusFilter(e.target.value)}
+                  className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-cyan-300"
+                >
+                  <option value="ALL">ALL STATUS</option>
+                  <option value="CRITICAL">CRITICAL</option>
+                  <option value="WARNING">WARNING</option>
+                  <option value="NORMAL">NORMAL</option>
+                </select>
                 <button
                   onClick={openConnectModal}
-                  className="px-2.5 py-1 rounded bg-cyan-950 border border-cyan-500/40 text-cyan-300 text-xs font-mono hover:bg-cyan-900 cursor-pointer"
+                  className="px-2.5 py-1 rounded bg-cyan-950 border border-cyan-500/40 text-cyan-300 text-xs hover:bg-cyan-900 cursor-pointer"
                 >
                   + CONNECT PHONE
                 </button>
-                <div className="text-xs font-mono text-cyan-400">
-                  Live Phones: {livePhones.length} · Verified Nodes: {commandState.sensors.length}
-                </div>
               </div>
             </div>
 
-            {livePhones.length > 0 && (
-              <div className="bg-slate-900/30 border border-cyan-900/50 rounded overflow-auto max-h-64 shrink-0">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead className="bg-[#0B1120] text-emerald-400 font-mono border-b border-slate-800">
-                    <tr>
-                      <th className="p-3 font-normal">PHONE / DEVICE</th>
-                      <th className="p-3 font-normal">GPS COORDS</th>
-                      <th className="p-3 font-normal">SPEED</th>
-                      <th className="p-3 font-normal">ACCEL |a| / PEAK HZ</th>
-                      <th className="p-3 font-normal">BATTERY</th>
-                      <th className="p-3 font-normal">TRACE PTS</th>
-                      <th className="p-3 font-normal">STAGE</th>
-                      <th className="p-3 font-normal">ACTION</th>
-                    </tr>
-                  </thead>
-                  <tbody className="text-slate-300 font-mono">
-                    {livePhones.map((p) => (
-                      <tr key={p.sensorRef} className="border-b border-slate-800/80 hover:bg-slate-800/40">
-                        <td className="p-3">
-                          <div className="text-white font-bold">{p.deviceLabel}</div>
-                          <div className="text-[10px] text-slate-500">{p.sensorRef} · {p.sourceType}</div>
-                        </td>
-                        <td className="p-3 text-cyan-300">{p.latitude.toFixed(5)}, {p.longitude.toFixed(5)}</td>
-                        <td className="p-3">{p.speedMps.toFixed(2)} m/s</td>
-                        <td className="p-3">{p.accelMag.toFixed(2)} m/s² · {p.peakFrequencyHz.toFixed(2)} Hz</td>
-                        <td className="p-3 text-emerald-400">{p.batteryPct ?? "--"}%</td>
-                        <td className="p-3">{phoneTrails[p.sensorRef]?.length || 0}</td>
-                        <td className="p-3">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                            p.status === "CRITICAL" ? "bg-red-500/20 text-red-400" : "bg-emerald-500/20 text-emerald-400"
-                          }`}>
-                            {p.status}
-                          </span>
-                        </td>
-                        <td className="p-3">
-                          <button
-                            onClick={() => setActiveTab("NETWORK")}
-                            className="px-2 py-1 rounded bg-cyan-950 border border-cyan-500/40 text-cyan-300 text-[10px] hover:bg-cyan-900 cursor-pointer"
-                          >
-                            Trace Map
-                          </button>
-                        </td>
+            <div className="grid grid-cols-12 gap-4 flex-1 overflow-hidden">
+              {/* LEFT 8 COLS: FILTERED DEVICES + ACTIVE SESSIONS */}
+              <div className="col-span-8 flex flex-col gap-4 overflow-hidden">
+                <div className="bg-slate-900/30 border border-cyan-900/50 rounded overflow-auto flex-1">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead className="bg-[#0B1120] text-emerald-400 font-mono border-b border-slate-800 sticky top-0">
+                      <tr>
+                        <th className="p-2.5 font-normal">DEVICE / USER</th>
+                        <th className="p-2.5 font-normal">COARSENED / GPS</th>
+                        <th className="p-2.5 font-normal">ACCEL |a| · HZ</th>
+                        <th className="p-2.5 font-normal">BATTERY</th>
+                        <th className="p-2.5 font-normal">AUTH</th>
+                        <th className="p-2.5 font-normal">STAGE</th>
+                        <th className="p-2.5 font-normal">TRACE</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                    </thead>
+                    <tbody className="text-slate-300 font-mono">
+                      {livePhones
+                        .filter((p) => {
+                          if (deviceStatusFilter !== "ALL" && p.status !== deviceStatusFilter) return false;
+                          if (deviceSearchQuery.trim()) {
+                            const q = deviceSearchQuery.trim().toLowerCase();
+                            return (
+                              p.deviceLabel.toLowerCase().includes(q) ||
+                              p.deviceModel.toLowerCase().includes(q) ||
+                              p.sensorRef.toLowerCase().includes(q)
+                            );
+                          }
+                          return true;
+                        })
+                        .map((p) => (
+                          <tr key={p.sensorRef} className="border-b border-slate-800/80 hover:bg-slate-800/40">
+                            <td className="p-2.5">
+                              <div className="text-white font-bold">{p.deviceLabel}</div>
+                              <div className="text-[10px] text-slate-500">{p.sensorRef} · {p.isSensing ? "SENSING ON" : "IDLE"}</div>
+                            </td>
+                            <td className="p-2.5 text-cyan-300">{p.latitude.toFixed(4)}, {p.longitude.toFixed(4)}</td>
+                            <td className="p-2.5">{p.accelMag.toFixed(2)} m/s² · {p.peakFrequencyHz.toFixed(1)} Hz</td>
+                            <td className="p-2.5 text-emerald-400">{p.batteryPct ?? "--"}%</td>
+                            <td className="p-2.5 text-[10px] text-green-400">{p.signatureStatus}</td>
+                            <td className="p-2.5">
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                p.status === "CRITICAL" ? "bg-red-500/20 text-red-400" : "bg-emerald-500/20 text-emerald-400"
+                              }`}>
+                                {p.status}
+                              </span>
+                            </td>
+                            <td className="p-2.5">
+                              <button
+                                onClick={() => setActiveTab("NETWORK")}
+                                className="px-2 py-1 rounded bg-cyan-950 border border-cyan-500/40 text-cyan-300 text-[10px] hover:bg-cyan-900 cursor-pointer"
+                              >
+                                Map
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      {livePhones.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="p-5 text-center text-slate-500">
+                            No live connected devices yet. Connect a phone or enable 1M Scale Sim in Network tab.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
 
-            <div className="flex-1 overflow-auto bg-slate-900/20 border border-slate-800 rounded">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead className="bg-[#0B1120] text-cyan-500 font-mono border-b border-slate-800">
-                  <tr>
-                    <th className="p-3 font-normal tracking-wider">SENSOR REF (SALTED)</th>
-                    <th className="p-3 font-normal tracking-wider">GEOHASH CELL</th>
-                    <th className="p-3 font-normal tracking-wider">SERVER TRUST (T)</th>
-                    <th className="p-3 font-normal tracking-wider">RISK SCORE</th>
-                    <th className="p-3 font-normal tracking-wider">SIGNATURE</th>
-                    <th className="p-3 font-normal tracking-wider">STRUCTURE</th>
-                    <th className="p-3 font-normal tracking-wider">STAGE</th>
-                  </tr>
-                </thead>
-                <tbody className="text-slate-300 font-mono">
-                  {commandState.sensors.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="p-6 text-center text-slate-500">
-                        No attested sensor telemetry ingested yet.
-                      </td>
-                    </tr>
-                  ) : (
-                    commandState.sensors.map((node) => (
-                      <tr key={node.sensorRef} className="border-b border-slate-800/80 hover:bg-slate-800/40 transition-colors">
-                        <td className="p-3 text-white font-bold">{node.sensorRef}</td>
-                        <td className="p-3 text-slate-400">{node.geohash || "—"}</td>
-                        <td className="p-3 text-cyan-400">{(node.trust * 100).toFixed(0)}%</td>
-                        <td className="p-3 text-amber-400">{node.anomaly.toFixed(2)}</td>
-                        <td className="p-3 text-slate-400">
-                          <span className="flex items-center gap-1 text-green-400 text-[11px]">
-                            <Lock className="w-3 h-3 text-green-500" /> {node.signature}
-                          </span>
-                        </td>
-                        <td className="p-3 text-slate-400">{node.structureId || "no_twin"}</td>
-                        <td className="p-3">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                            node.stage === "CRITICAL" ? "bg-red-500/20 text-red-400" : "bg-green-500/20 text-green-400"
-                          }`}>
-                            {node.stage}
-                          </span>
-                        </td>
+                {/* SESSIONS TABLE */}
+                <div className="bg-slate-900/20 border border-slate-800 rounded overflow-auto h-48 shrink-0">
+                  <div className="px-3 py-2 bg-[#0B1120] border-b border-slate-800 text-[11px] font-mono text-cyan-400 font-bold">
+                    AUTH &amp; SENSING SESSIONS ({sessionsList.filter((s) => s.state === "ACTIVE").length} ACTIVE / {sessionsList.length} TOTAL)
+                  </div>
+                  <table className="w-full text-left border-collapse text-xs font-mono">
+                    <thead className="text-slate-500 border-b border-slate-800">
+                      <tr>
+                        <th className="p-2">SESSION ID</th>
+                        <th className="p-2">DEVICE</th>
+                        <th className="p-2">PACKETS</th>
+                        <th className="p-2">LAST HEARTBEAT</th>
+                        <th className="p-2">STATE</th>
                       </tr>
+                    </thead>
+                    <tbody className="text-slate-300">
+                      {sessionsList.slice(0, 15).map((s) => (
+                        <tr key={s.sessionId} className="border-b border-slate-800/60">
+                          <td className="p-2 text-slate-400">{s.sessionId.slice(0, 14)}...</td>
+                          <td className="p-2 text-white">{s.deviceLabel}</td>
+                          <td className="p-2 text-cyan-300">{s.packetsCount}</td>
+                          <td className="p-2 text-slate-400">{isHydrated ? new Date(s.lastHeartbeat).toLocaleTimeString() : "—"}</td>
+                          <td className="p-2">
+                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                              s.state === "ACTIVE" ? "bg-emerald-500/20 text-emerald-400" : "bg-slate-800 text-slate-400"
+                            }`}>
+                              {s.state}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* RIGHT 4 COLS: LIVE ALERTS FEED */}
+              <div className="col-span-4 bg-slate-900/30 border border-red-900/40 rounded flex flex-col overflow-hidden font-mono text-xs">
+                <div className="px-3 py-2.5 bg-[#0B1120] border-b border-slate-800 flex justify-between items-center">
+                  <span className="text-red-400 font-bold">LIVE ALERTS &amp; RISK FLAGS</span>
+                  <span className="text-[10px] text-slate-400">{liveAlerts.filter((a) => !a.acknowledged).length} unacked</span>
+                </div>
+                <div className="flex-1 overflow-auto p-3 space-y-2.5">
+                  {liveAlerts.length === 0 ? (
+                    <div className="text-slate-500 text-center py-8">No active alerts recorded.</div>
+                  ) : (
+                    liveAlerts.map((a) => (
+                      <div key={a.alertId} className={`p-2.5 rounded border ${a.acknowledged ? "bg-slate-900/40 border-slate-800 opacity-60" : "bg-red-950/30 border-red-500/40"}`}>
+                        <div className="flex justify-between items-center mb-1">
+                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${a.severity === "CRITICAL" ? "bg-red-500/20 text-red-400" : "bg-amber-500/20 text-amber-300"}`}>
+                            {a.category} · {a.severity}
+                          </span>
+                          <span className="text-[10px] text-slate-500">{isHydrated ? new Date(a.createdAt).toLocaleTimeString() : "—"}</span>
+                        </div>
+                        <div className="text-white font-bold text-[11px]">{a.title}</div>
+                        <div className="text-slate-400 text-[10px] mt-0.5">{a.message}</div>
+                        {!a.acknowledged && (
+                          <button
+                            onClick={() => handleAckAlert(a.alertId)}
+                            className="mt-2 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 text-[10px] cursor-pointer"
+                          >
+                            Acknowledge
+                          </button>
+                        )}
+                      </div>
                     ))
                   )}
-                </tbody>
-              </table>
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -1082,6 +1235,8 @@ export default function DisasterCommandCenter() {
           <MultiPhoneTracker
             phones={livePhones}
             trails={phoneTrails}
+            clusters={regionalClusters}
+            fleetSummary={fleetSummary}
             liveEvents={liveEvents}
             meshMapStyle={meshMapStyle}
             meshBasemapMode={meshBasemapMode}
@@ -1095,6 +1250,8 @@ export default function DisasterCommandCenter() {
             }}
             correlationsCount={commandState.correlations.length}
             onOpenConnectModal={openConnectModal}
+            onToggleScaleSim={handleToggleScaleSim}
+            scaleSimBusy={scaleSimBusy}
           />
         )}
 

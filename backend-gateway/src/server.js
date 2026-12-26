@@ -135,6 +135,9 @@ const IngestEnvelopeSchema = z
 const TelemetryHeartbeatPayloadSchema = z
     .object({
         deviceId: DeviceIdSchema,
+        userId: z.string().min(1).max(64).optional(),
+        sessionId: z.string().min(4).max(128).optional(),
+        authTicket: z.string().min(16).max(512).optional(),
         deviceLabel: z.string().min(1).max(64).optional(),
         deviceModel: z.string().min(1).max(64).optional(),
         sourceType: z.enum(['android', 'web-mobile', 'simulator']).optional(),
@@ -219,6 +222,97 @@ function createGatewayApp(options = {}) {
     function deriveSensorRef(deviceId) {
         const digest = crypto.createHmac('sha256', publicFeedSalt).update(deviceId).digest('hex');
         return `node-${digest.slice(0, 12)}`;
+    }
+
+    const ticketSecret = options.authTicketSecret ?? process.env.AUTH_TICKET_SECRET ?? `${publicFeedSalt}:${readApiToken || 'local-dev'}`;
+    function issueAuthTicket(deviceId, sensorRef, nowMs, ttlMs = 24 * 60 * 60 * 1000) {
+        const payloadB64 = Buffer.from(
+            JSON.stringify({ d: deviceId, r: sensorRef, exp: nowMs + ttlMs }),
+            'utf8'
+        ).toString('base64url');
+        const sigB64 = crypto.createHmac('sha256', ticketSecret).update(payloadB64).digest('base64url');
+        return `${payloadB64}.${sigB64}`;
+    }
+
+    function verifyAuthTicket(ticket, expectedDeviceId, nowMs) {
+        if (typeof ticket !== 'string') return null;
+        const parts = ticket.split('.');
+        if (parts.length !== 2) return null;
+        const [payloadB64, sigB64] = parts;
+        const expectedSig = crypto.createHmac('sha256', ticketSecret).update(payloadB64).digest('base64url');
+        if (!constantTimeTokenMatch(sigB64, expectedSig)) return null;
+        try {
+            const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+            if (parsed.d !== expectedDeviceId) return null;
+            if (!Number.isFinite(parsed.exp) || parsed.exp < nowMs) return null;
+            return parsed;
+        } catch {
+            return null;
+        }
+    }
+
+    let activeWsClients = 0;
+    function getServerHealth() {
+        const memory = process.memoryUsage();
+        const uptimeMs = nowFn() - startedAtMs;
+        return {
+            status: 'ok',
+            databaseReady: true,
+            uptimeSeconds: Math.floor(uptimeMs / 1000),
+            wsClients: activeWsClients,
+            httpRequestsTotal: httpMetrics.requests,
+            httpErrorsTotal: httpMetrics.errors,
+            ingestRequestsTotal: httpMetrics.ingestRequests,
+            ingestFailuresTotal: httpMetrics.ingestFailures,
+            averageRequestLatencyMs: httpMetrics.requests
+                ? Number((httpMetrics.totalLatencyMs / httpMetrics.requests).toFixed(2))
+                : 0,
+            heapUsedMb: Number((memory.heapUsed / (1024 * 1024)).toFixed(1)),
+            rssMb: Number((memory.rss / (1024 * 1024)).toFixed(1)),
+            storedEvents: store.countEvents(),
+        };
+    }
+
+    let deltaTimer = null;
+    function scheduleDeltaBroadcast(immediate = false) {
+        const flush = () => {
+            deltaTimer = null;
+            const nowMs = nowFn();
+            const fleetSummary = store.getFleetSummary({ nowMs });
+            const clusters = store.getSpatialClusters({ precision: 4, nowMs });
+            const alerts = store.getAlerts({ limit: 30 });
+            const phones = store.getLivePhones(150);
+            const trails = store.getAllPhoneTrails(80);
+            const serverHealth = getServerHealth();
+            io.emit('fleet:delta', {
+                generatedAt: new Date(nowMs).toISOString(),
+                fleetSummary,
+                clusters,
+                alerts,
+                serverHealth,
+                phones,
+                trails,
+            });
+            io.emit('command:state', buildCommandState(
+                store.getPublicEvents(250),
+                phones,
+                trails,
+                { fleetSummary, clusters, alerts, serverHealth }
+            ));
+        };
+
+        if (immediate) {
+            if (deltaTimer) {
+                clearTimeout(deltaTimer);
+                deltaTimer = null;
+            }
+            flush();
+            return;
+        }
+        if (!deltaTimer) {
+            deltaTimer = setTimeout(flush, 400);
+            if (typeof deltaTimer.unref === 'function') deltaTimer.unref();
+        }
     }
 
     function corsOriginCheck(origin, callback) {
@@ -522,9 +616,24 @@ function createGatewayApp(options = {}) {
             enrolledAtMs: nowMs,
         });
 
+        const sensorRef = deriveSensorRef(deviceId);
+        const userId = `usr-${crypto.createHmac('sha256', publicFeedSalt).update(attestation.ecPublicKeySha256).digest('hex').slice(0, 10)}`;
+        store.upsertUser({
+            userId,
+            displayName: `Citizen ${sensorRef.slice(-6).toUpperCase()}`,
+            role: 'citizen',
+            nowMs,
+        });
+        store.linkDeviceToUser(deviceId, userId);
+
+        const authTicket = issueAuthTicket(deviceId, sensorRef, nowMs);
+
         return res.status(201).json({
             enrolled: true,
             deviceId,
+            sensorRef,
+            userId,
+            authTicket,
             securityLevel: attestation.securityLevel,
             hardwareTier: attestation.hardwareTier,
             deviceTrust: attestation.deviceTrust,
@@ -786,18 +895,26 @@ function createGatewayApp(options = {}) {
             twinAssessment: eventRecord.twinAssessment,
         };
 
-        function emitCommandState() {
-            const state = buildCommandState(
-                store.getPublicEvents(250),
-                store.getLivePhones(100),
-                store.getAllPhoneTrails(120)
-            );
-            io.emit('command:state', state);
-            return state;
+        if (status === 'CRITICAL' || status === 'WARNING' || twinAssessment?.tamperDetected) {
+            store.insertAlert({
+                alertId: `alt-${eventRecord.eventId}`,
+                eventId: eventRecord.eventId,
+                sensorRef,
+                category: twinAssessment?.tamperDetected ? 'CYBER_TAMPER' : 'SEISMIC',
+                severity: twinAssessment?.tamperDetected ? 'CRITICAL' : status,
+                title: twinAssessment?.tamperDetected
+                    ? `Cyber-Physical Tampering Flag (${twinAssessment.structureName || geohash})`
+                    : `${status} Seismic / Structural Event`,
+                message: twinAssessment?.tamperReason || `Risk ${(riskScore * 100).toFixed(0)}% at ${geohash}`,
+                latitude: eventRecord.coarseLat,
+                longitude: eventRecord.coarseLon,
+                geohash,
+                createdAtMs: nowMs,
+            });
         }
 
         io.emit('event:verified', publicEvent);
-        emitCommandState();
+        scheduleDeltaBroadcast(true);
 
         void escalateRiskAlert(publicEvent).catch((err) => {
             console.error('[alert-escalation]', err instanceof Error ? err.message : err);
@@ -831,13 +948,220 @@ function createGatewayApp(options = {}) {
     });
 
     app.get('/api/command-state', requireReadAuth, (req, res) => {
+        const nowMs = nowFn();
         res.json(
             buildCommandState(
                 store.getPublicEvents(250),
-                store.getLivePhones(100),
-                store.getAllPhoneTrails(120)
+                store.getLivePhones(150),
+                store.getAllPhoneTrails(100),
+                {
+                    fleetSummary: store.getFleetSummary({ nowMs }),
+                    clusters: store.getSpatialClusters({ precision: 4, nowMs }),
+                    alerts: store.getAlerts({ limit: 50 }),
+                    serverHealth: getServerHealth(),
+                }
             )
         );
+    });
+
+    // ---- Centralized Fleet, Sessions, Alerts & Spatial Clustering APIs ----
+    app.get('/api/fleet/summary', requireReadAuth, (req, res) => {
+        const nowMs = nowFn();
+        res.json({
+            generatedAt: new Date(nowMs).toISOString(),
+            ...store.getFleetSummary({ nowMs }),
+            serverHealth: getServerHealth(),
+        });
+    });
+
+    app.get('/api/fleet/devices', requireReadAuth, (req, res) => {
+        const nowMs = nowFn();
+        const minLat = req.query.minLat !== undefined ? Number(req.query.minLat) : null;
+        const maxLat = req.query.maxLat !== undefined ? Number(req.query.maxLat) : null;
+        const minLon = req.query.minLon !== undefined ? Number(req.query.minLon) : null;
+        const maxLon = req.query.maxLon !== undefined ? Number(req.query.maxLon) : null;
+        const coarsen = String(req.query.coarsen ?? 'false').toLowerCase() === 'true';
+        const devices = store.getFilteredDevices({
+            status: req.query.status ? String(req.query.status) : null,
+            attestation: req.query.attestation ? String(req.query.attestation) : null,
+            q: req.query.q ? String(req.query.q) : null,
+            minLat: Number.isFinite(minLat) ? minLat : null,
+            maxLat: Number.isFinite(maxLat) ? maxLat : null,
+            minLon: Number.isFinite(minLon) ? minLon : null,
+            maxLon: Number.isFinite(maxLon) ? maxLon : null,
+            limit: Number.isFinite(Number(req.query.limit)) ? Number(req.query.limit) : 150,
+            nowMs,
+        });
+        const projected = coarsen
+            ? devices.map((d) => {
+                  const c = coarsenLocation(d.latitude, d.longitude, geohashPrecision);
+                  return { ...d, latitude: c.coarseLat, longitude: c.coarseLon, geohash: c.geohash };
+              })
+            : devices;
+        res.json({
+            generatedAt: new Date(nowMs).toISOString(),
+            count: projected.length,
+            devices: projected,
+        });
+    });
+
+    app.get('/api/fleet/clusters', requireReadAuth, (req, res) => {
+        const nowMs = nowFn();
+        const precision = Number(req.query.precision ?? 4);
+        const clusters = store.getSpatialClusters({
+            precision: Number.isFinite(precision) ? precision : 4,
+            nowMs,
+        });
+        res.json({
+            generatedAt: new Date(nowMs).toISOString(),
+            clusters,
+        });
+    });
+
+    app.get('/api/fleet/sessions', requireReadAuth, (req, res) => {
+        const nowMs = nowFn();
+        store.expireStaleSessions(120_000, nowMs);
+        const state = req.query.state ? String(req.query.state).toUpperCase() : null;
+        const limit = Number(req.query.limit ?? 50);
+        res.json({
+            generatedAt: new Date(nowMs).toISOString(),
+            sessions: store.getSessions({
+                state: state === 'ACTIVE' || state === 'ENDED' ? state : null,
+                limit: Number.isFinite(limit) ? limit : 50,
+            }),
+        });
+    });
+
+    app.get('/api/alerts', requireReadAuth, (req, res) => {
+        const unacked = String(req.query.unacknowledged ?? 'false').toLowerCase() === 'true';
+        const limit = Number(req.query.limit ?? 50);
+        res.json({
+            generatedAt: new Date(nowFn()).toISOString(),
+            alerts: store.getAlerts({
+                unacknowledgedOnly: unacked,
+                limit: Number.isFinite(limit) ? limit : 50,
+            }),
+        });
+    });
+
+    app.post('/api/alerts/:alertId/ack', requireReadAuth, (req, res) => {
+        const ok = store.acknowledgeAlert(req.params.alertId);
+        if (!ok) {
+            return res.status(404).json({ error: 'ALERT_NOT_FOUND' });
+        }
+        return res.json({ acknowledged: true, alertId: req.params.alertId });
+    });
+
+    app.post('/api/sessions/start', async (req, res) => {
+        const { deviceId, sessionId, userId, deviceLabel, deviceModel, sourceType, latitude, longitude, authTicket } = req.body || {};
+        if (!deviceId || typeof deviceId !== 'string') {
+            return res.status(400).json({ error: 'MISSING_DEVICE_ID' });
+        }
+        const nowMs = nowFn();
+        const device = store.getDevice(deviceId);
+        const ticketOk = Boolean(authTicket && verifyAuthTicket(authTicket, deviceId, nowMs));
+        const authHeader = req.headers.authorization || '';
+        const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+        const hasReadAuth = Boolean(readApiToken) && constantTimeTokenMatch(bearerToken, readApiToken);
+        if (!device && !ticketOk && !hasReadAuth && !allowDevAttestation) {
+            return res.status(403).json({ error: 'DEVICE_NOT_ENROLLED' });
+        }
+        const sensorRef = deriveSensorRef(deviceId);
+        const resolvedUserId = userId || device?.userId || `usr-${sensorRef.slice(-8)}`;
+        const resolvedSessionId = sessionId || `sess-${crypto.randomUUID()}`;
+        store.upsertUser({
+            userId: resolvedUserId,
+            displayName: deviceLabel || deviceModel || `Citizen ${sensorRef.slice(-6)}`,
+            role: 'citizen',
+            nowMs,
+        });
+        store.startOrTouchSession({
+            sessionId: resolvedSessionId,
+            sensorRef,
+            deviceId,
+            userId: resolvedUserId,
+            deviceLabel: deviceLabel || deviceModel || sensorRef,
+            deviceModel: deviceModel || 'Android Edge Node',
+            sourceType: sourceType || 'android',
+            lat: typeof latitude === 'number' ? latitude : null,
+            lon: typeof longitude === 'number' ? longitude : null,
+            nowMs,
+        });
+        return res.status(201).json({
+            sessionId: resolvedSessionId,
+            sensorRef,
+            userId: resolvedUserId,
+            serverTimeMs: nowMs,
+        });
+    });
+
+    app.post('/api/sessions/end', (req, res) => {
+        const { sessionId } = req.body || {};
+        if (!sessionId || typeof sessionId !== 'string') {
+            return res.status(400).json({ error: 'MISSING_SESSION_ID' });
+        }
+        const ended = store.endSession(sessionId, nowFn());
+        return res.json({ ended, sessionId });
+    });
+
+    app.post('/api/fleet/simulate-scale', requireReadAuth, (req, res) => {
+        const action = String(req.body?.action || 'enable').toLowerCase();
+        const nowMs = nowFn();
+        if (action === 'clear' || action === 'disable') {
+            store.clearSimulatedClusters();
+            const fleetSummary = store.getFleetSummary({ nowMs });
+            const clusters = store.getSpatialClusters({ precision: 4, nowMs });
+            io.emit('fleet:delta', {
+                generatedAt: new Date(nowMs).toISOString(),
+                fleetSummary,
+                clusters,
+                alerts: store.getAlerts({ limit: 30 }),
+                serverHealth: getServerHealth(),
+                phones: store.getLivePhones(150),
+                trails: store.getAllPhoneTrails(80),
+            });
+            return res.json({ simulation: true, enabled: false, fleetSummary, clusters });
+        }
+
+        const hubs = [
+            { id: 'sim-del', city: 'Delhi NCR Hub', lat: 28.6139, lon: 77.2090, reg: 245000, sess: 184200, conn: 162400, crit: 12, warn: 44, maxAnom: 0.91, status: 'CRITICAL' },
+            { id: 'sim-mum', city: 'Mumbai Metro Grid', lat: 19.0760, lon: 72.8777, reg: 218000, sess: 161500, conn: 149800, crit: 0, warn: 18, maxAnom: 0.58, status: 'WARNING' },
+            { id: 'sim-blr', city: 'Bengaluru Tech Grid', lat: 12.9716, lon: 77.5946, reg: 164000, sess: 118400, conn: 108900, crit: 0, warn: 0, maxAnom: 0.14, status: 'NORMAL' },
+            { id: 'sim-che', city: 'Chennai Coastal Grid', lat: 13.0827, lon: 80.2707, reg: 98000, sess: 72100, conn: 66400, crit: 0, warn: 0, maxAnom: 0.19, status: 'NORMAL' },
+            { id: 'sim-kol', city: 'Kolkata Eastern Hub', lat: 22.5726, lon: 88.3639, reg: 112000, sess: 81400, conn: 74200, crit: 0, warn: 0, maxAnom: 0.12, status: 'NORMAL' },
+            { id: 'sim-hyd', city: 'Hyderabad Deccan Hub', lat: 17.3850, lon: 78.4867, reg: 89000, sess: 64200, conn: 59100, crit: 0, warn: 0, maxAnom: 0.11, status: 'NORMAL' },
+            { id: 'sim-pun', city: 'Pune Western Grid', lat: 18.5204, lon: 73.8567, reg: 64000, sess: 46800, conn: 42300, crit: 0, warn: 0, maxAnom: 0.09, status: 'NORMAL' },
+            { id: 'sim-tok', city: 'Tokyo Pacific Peer', lat: 35.6762, lon: 139.6503, reg: 42000, sess: 31200, conn: 28900, crit: 4, warn: 9, maxAnom: 0.82, status: 'CRITICAL' },
+            { id: 'sim-sf', city: 'San Francisco Bay Peer', lat: 37.7749, lon: -122.4194, reg: 28000, sess: 19400, conn: 17800, crit: 0, warn: 0, maxAnom: 0.16, status: 'NORMAL' },
+        ];
+        const clusters = hubs.map((h) => ({
+            clusterId: h.id,
+            geohash: encodeGeohash(h.lat, h.lon, 4),
+            cityName: h.city,
+            latitude: h.lat,
+            longitude: h.lon,
+            registeredUsers: h.reg,
+            activeSessions: h.sess,
+            connectedDevices: h.conn,
+            criticalCount: h.crit,
+            warningCount: h.warn,
+            maxAnomaly: h.maxAnom,
+            avgAccelMag: h.status === 'CRITICAL' ? 6.4 : 0.18,
+            status: h.status,
+        }));
+        store.setSimulatedClusters(clusters, nowMs);
+        const fleetSummary = store.getFleetSummary({ nowMs });
+        const allClusters = store.getSpatialClusters({ precision: 4, nowMs });
+        io.emit('fleet:delta', {
+            generatedAt: new Date(nowMs).toISOString(),
+            fleetSummary,
+            clusters: allClusters,
+            alerts: store.getAlerts({ limit: 30 }),
+            serverHealth: getServerHealth(),
+            phones: store.getLivePhones(150),
+            trails: store.getAllPhoneTrails(80),
+        });
+        return res.json({ simulation: true, enabled: true, fleetSummary, clusters: allClusters });
     });
 
     // ---- Live Multi-Phone Telemetry, Tracing & Two-Way Commands ----
@@ -852,7 +1176,12 @@ function createGatewayApp(options = {}) {
         const device = store.getDevice(data.deviceId);
         let signatureStatus = 'unauthenticated';
 
-        if (device && !device.revoked && data.signature && data.signature_pqc) {
+        const ticketClaims = data.authTicket ? verifyAuthTicket(data.authTicket, data.deviceId, nowMs) : null;
+        if (device && !device.revoked && ticketClaims) {
+            // O(1) HMAC session ticket verified for already-enrolled hardware-attested device
+            signatureStatus = `${device.securityLevel.toLowerCase()}-ticket-verified`;
+            store.touchDeviceLastSeen(data.deviceId, nowMs);
+        } else if (device && !device.revoked && data.signature && data.signature_pqc) {
             const signable = {
                 aiAnomalyScore: data.aiAnomalyScore ?? 0,
                 deviceId: data.deviceId,
@@ -906,13 +1235,43 @@ function createGatewayApp(options = {}) {
         const anomalyScore = Number(data.aiAnomalyScore ?? 0);
         const status = classifyRiskStage(anomalyScore);
         const label = data.deviceLabel || data.deviceModel || sensorRef;
+        const cellGeohash = encodeGeohash(data.latitude, data.longitude, geohashPrecision);
+        const userId = data.userId || device?.userId || `usr-${sensorRef.slice(-8)}`;
+        const sessionId = data.sessionId || `sess-${sensorRef}`;
+
+        store.upsertUser({
+            userId,
+            displayName: label,
+            role: 'citizen',
+            homeGeohash: cellGeohash,
+            nowMs,
+        });
+        if (data.isSensing !== false) {
+            store.startOrTouchSession({
+                sessionId,
+                sensorRef,
+                deviceId: data.deviceId,
+                userId,
+                deviceLabel: label,
+                deviceModel: data.deviceModel || 'Android Edge Node',
+                sourceType: data.sourceType || 'android',
+                lat: data.latitude,
+                lon: data.longitude,
+                nowMs,
+            });
+        } else {
+            store.endSession(sessionId, nowMs);
+        }
 
         store.upsertLivePhone({
             sensorRef,
             deviceId: data.deviceId,
+            userId,
+            sessionId,
             deviceLabel: label,
             deviceModel: data.deviceModel || 'Android Edge Node',
             sourceType: data.sourceType || 'android',
+            geohash: cellGeohash,
             latitude: data.latitude,
             longitude: data.longitude,
             accuracyM: data.accuracyM ?? null,
@@ -934,18 +1293,31 @@ function createGatewayApp(options = {}) {
             lastSeenMs: nowMs,
         });
 
-        const state = buildCommandState(
-            store.getPublicEvents(250),
-            store.getLivePhones(100),
-            store.getAllPhoneTrails(120)
-        );
-        io.emit('command:state', state);
-        io.emit('phones:update', { phones: state.phones, trails: state.trails });
+        if (status === 'CRITICAL' || status === 'WARNING') {
+            store.insertAlert({
+                alertId: `alt-hb-${sensorRef}-${Math.floor(nowMs / 15000)}`,
+                eventId: null,
+                sensorRef,
+                category: 'SEISMIC',
+                severity: status,
+                title: `${status} Live Sensor Spike (${label})`,
+                message: `Peak ${Number(data.peakFrequencyHz ?? 0).toFixed(2)} Hz · STA/LTA ${Number(data.staLtaRatio ?? 1).toFixed(1)}x at ${cellGeohash}`,
+                latitude: data.latitude,
+                longitude: data.longitude,
+                geohash: cellGeohash,
+                createdAtMs: nowMs,
+            });
+        }
+
+        // Throttled delta broadcast (coalesces high-volume heartbeats; flushes immediately on critical spikes)
+        scheduleDeltaBroadcast(status === 'CRITICAL');
 
         const commands = store.popPhoneCommands(sensorRef);
         return res.status(200).json({
             ok: true,
             sensorRef,
+            userId,
+            sessionId,
             status,
             signatureStatus,
             serverTimeMs: nowMs,
@@ -1137,21 +1509,58 @@ function createGatewayApp(options = {}) {
 
     app.use('/api', federatedRouter);
 
+    const maintenanceTimer = setInterval(() => {
+        try {
+            const nowMs = nowFn();
+            store.expireStaleSessions(120_000, nowMs);
+            store.pruneRetention({ nowMs });
+        } catch {
+            // Non-fatal maintenance error
+        }
+    }, 30_000);
+    if (typeof maintenanceTimer.unref === 'function') maintenanceTimer.unref();
+
     io.on('connection', (socket) => {
+        activeWsClients += 1;
+        const nowMs = nowFn();
         socket.emit(
             'command:state',
             buildCommandState(
                 store.getPublicEvents(250),
-                store.getLivePhones(100),
-                store.getAllPhoneTrails(120)
+                store.getLivePhones(150),
+                store.getAllPhoneTrails(100),
+                {
+                    fleetSummary: store.getFleetSummary({ nowMs }),
+                    clusters: store.getSpatialClusters({ precision: 4, nowMs }),
+                    alerts: store.getAlerts({ limit: 50 }),
+                    serverHealth: getServerHealth(),
+                }
             )
         );
+        socket.on('disconnect', () => {
+            activeWsClients = Math.max(0, activeWsClients - 1);
+        });
     });
 
     return { app, server, io, store };
 }
 
 if (require.main === module) {
+    const envPath = require('path').resolve(__dirname, '..', '.env');
+    if (fs.existsSync(envPath)) {
+        const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+        for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith('#')) continue;
+            const eqIdx = trimmed.indexOf('=');
+            if (eqIdx === -1) continue;
+            const key = trimmed.slice(0, eqIdx).trim();
+            const val = trimmed.slice(eqIdx + 1).trim();
+            if (key && !(key in process.env)) {
+                process.env[key] = val;
+            }
+        }
+    }
     const PORT = process.env.PORT || 4000;
     const { server } = createGatewayApp();
     server.listen(PORT, '0.0.0.0', () => {

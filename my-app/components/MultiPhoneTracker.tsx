@@ -16,7 +16,7 @@ import {
   Wifi,
   Zap,
 } from "lucide-react";
-import type { LivePhone, TrailPoint } from "@/lib/command/types";
+import type { FleetSummary, LivePhone, RegionalCluster, TrailPoint } from "@/lib/command/types";
 import { gatewayAuthHeaders, gatewayOrigin } from "@/lib/command/gateway";
 
 const PHONE_PALETTE = [
@@ -57,6 +57,8 @@ function stageBadge(status: string) {
 type Props = {
   phones: LivePhone[];
   trails: Record<string, TrailPoint[]>;
+  clusters?: RegionalCluster[];
+  fleetSummary?: FleetSummary | null;
   liveEvents: Array<{
     eventId: string;
     status: string;
@@ -68,21 +70,28 @@ type Props = {
   onMapError: (evt: unknown) => void;
   correlationsCount: number;
   onOpenConnectModal: () => void;
+  onToggleScaleSim?: (enable: boolean) => void;
+  scaleSimBusy?: boolean;
 };
 
 export default function MultiPhoneTracker({
   phones,
   trails,
+  clusters = [],
+  fleetSummary = null,
   liveEvents,
   meshMapStyle,
   meshBasemapMode,
   onMapError,
   correlationsCount,
   onOpenConnectModal,
+  onToggleScaleSim,
+  scaleSimBusy = false,
 }: Props) {
   const mapRef = useRef<MapRef | null>(null);
   const [selectedRef, setSelectedRef] = useState<string | null>(null);
   const [followSelected, setFollowSelected] = useState(true);
+  const [privacyCoarsen, setPrivacyCoarsen] = useState(false);
   const [cmdStatus, setCmdStatus] = useState<string | null>(null);
 
   const activePhone = useMemo(() => {
@@ -153,16 +162,44 @@ export default function MultiPhoneTracker({
     <div className="flex-1 p-6 grid grid-cols-12 gap-6 overflow-hidden">
       {/* MULTI-PHONE LIVE TRACE MAP */}
       <div className="panel col-span-8 relative shadow-2xl border-cyan-900/50 overflow-hidden">
-        <div className="panel-header absolute top-0 w-full z-10 border-b-0 bg-gradient-to-b from-[#0B1120] via-[#0B1120]/80 to-transparent flex justify-between items-center">
-          <div className="flex items-center gap-3">
+        <div className="panel-header absolute top-0 w-full z-10 border-b-0 bg-gradient-to-b from-[#0B1120] via-[#0B1120]/85 to-transparent flex justify-between items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2">
             <span className="text-xs tracking-widest text-white/90">
-              LIVE MULTI-PHONE GPS TRACE &amp; TELEMETRY MAP
+              GLOBAL MAP &amp; LIVE FLEET TRACE
             </span>
             <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-mono">
-              {phones.length} PHONE{phones.length === 1 ? "" : "S"} ONLINE
+              {(fleetSummary?.connectedDevices ?? phones.length).toLocaleString()} CONNECTED
             </span>
+            {clusters.length > 0 && (
+              <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-mono">
+                {clusters.length} CLUSTERS
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2">
+            {onToggleScaleSim && (
+              <button
+                disabled={scaleSimBusy}
+                onClick={() => onToggleScaleSim(!(fleetSummary && fleetSummary.simulatedUsers > 0))}
+                className={`text-[10px] px-2.5 py-1 rounded border font-mono cursor-pointer ${
+                  fleetSummary && fleetSummary.simulatedUsers > 0
+                    ? "bg-amber-500/20 text-amber-300 border-amber-500/50"
+                    : "bg-slate-900/80 text-slate-300 border-slate-700 hover:border-amber-500/40"
+                }`}
+              >
+                {fleetSummary && fleetSummary.simulatedUsers > 0 ? "CLEAR 1M SIM" : "1M SCALE SIM"}
+              </button>
+            )}
+            <button
+              onClick={() => setPrivacyCoarsen((v) => !v)}
+              className={`text-[10px] px-2 py-1 rounded border font-mono cursor-pointer ${
+                privacyCoarsen
+                  ? "bg-purple-500/20 text-purple-300 border-purple-500/40"
+                  : "bg-slate-800/80 text-slate-400 border-slate-700"
+              }`}
+            >
+              {privacyCoarsen ? "GEOHASH PRIVACY" : "EXACT TRACE"}
+            </button>
             {activePhone && (
               <button
                 onClick={() => setFollowSelected((v) => !v)}
@@ -231,15 +268,55 @@ export default function MultiPhoneTracker({
             </Marker>
           ))}
 
+          {/* Regional Geohash Cluster Bubbles (10k-1M+ scale) */}
+          {clusters.map((c) => {
+            const countText =
+              c.connectedDevices >= 1000
+                ? `${(c.connectedDevices / 1000).toFixed(c.connectedDevices >= 10000 ? 0 : 1)}K`
+                : `${c.connectedDevices}`;
+            return (
+              <Marker
+                key={c.clusterId}
+                longitude={c.longitude}
+                latitude={c.latitude}
+                anchor="center"
+                onClick={(e) => {
+                  e.originalEvent.stopPropagation();
+                  setFollowSelected(false);
+                  mapRef.current?.easeTo({ center: [c.longitude, c.latitude], zoom: 11, duration: 900 });
+                }}
+              >
+                <div className="flex flex-col items-center cursor-pointer">
+                  <div
+                    className={`px-2.5 py-1 rounded-full border-2 font-mono text-[10px] font-bold shadow-xl ${
+                      c.status === "CRITICAL"
+                        ? "bg-red-600/90 border-red-200 text-white animate-pulse"
+                        : c.status === "WARNING"
+                        ? "bg-orange-500/90 border-orange-200 text-slate-950"
+                        : "bg-cyan-500/85 border-cyan-100 text-slate-950"
+                    }`}
+                  >
+                    {countText}
+                  </div>
+                  <div className="mt-0.5 px-1.5 py-0.2 rounded bg-black/80 text-[9px] font-mono text-slate-200 whitespace-nowrap">
+                    {c.cityName}{c.isSimulated ? " [SIM]" : ""}
+                  </div>
+                </div>
+              </Marker>
+            );
+          })}
+
           {/* Live Connected Phone Markers */}
           {phones.map((phone, idx) => {
             const isSelected = activePhone?.sensorRef === phone.sensorRef;
             const ringColor = PHONE_PALETTE[idx % PHONE_PALETTE.length];
+            const dispLat = privacyCoarsen ? Number(phone.latitude.toFixed(2)) : phone.latitude;
+            const dispLon = privacyCoarsen ? Number(phone.longitude.toFixed(2)) : phone.longitude;
             return (
               <Marker
                 key={phone.sensorRef}
-                longitude={phone.longitude}
-                latitude={phone.latitude}
+                longitude={dispLon}
+                latitude={dispLat}
                 anchor="center"
                 onClick={(e) => {
                   e.originalEvent.stopPropagation();

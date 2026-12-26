@@ -137,9 +137,12 @@ class GatewayStore {
             CREATE TABLE IF NOT EXISTS live_phones (
                 sensor_ref TEXT PRIMARY KEY,
                 device_id TEXT UNIQUE NOT NULL,
+                user_id TEXT,
+                session_id TEXT,
                 device_label TEXT NOT NULL,
                 device_model TEXT NOT NULL,
                 source_type TEXT NOT NULL DEFAULT 'android',
+                geohash TEXT NOT NULL DEFAULT '',
                 latitude REAL NOT NULL,
                 longitude REAL NOT NULL,
                 accuracy_m REAL,
@@ -159,6 +162,74 @@ class GatewayStore {
                 peers_count INTEGER DEFAULT 0,
                 signature_status TEXT NOT NULL DEFAULT 'attested',
                 last_seen_ms INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_live_phones_geohash ON live_phones(geohash);
+            CREATE INDEX IF NOT EXISTS idx_live_phones_coords ON live_phones(latitude, longitude);
+            CREATE INDEX IF NOT EXISTS idx_live_phones_last_seen ON live_phones(last_seen_ms DESC);
+
+            CREATE TABLE IF NOT EXISTS registered_users (
+                user_id TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'citizen',
+                home_geohash TEXT,
+                created_at_ms INTEGER NOT NULL,
+                last_active_ms INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS device_sessions (
+                session_id TEXT PRIMARY KEY,
+                sensor_ref TEXT NOT NULL,
+                device_id TEXT NOT NULL,
+                user_id TEXT,
+                device_label TEXT NOT NULL,
+                device_model TEXT NOT NULL,
+                source_type TEXT NOT NULL DEFAULT 'android',
+                started_at_ms INTEGER NOT NULL,
+                last_heartbeat_ms INTEGER NOT NULL,
+                ended_at_ms INTEGER,
+                state TEXT NOT NULL DEFAULT 'ACTIVE',
+                packets_count INTEGER NOT NULL DEFAULT 0,
+                last_lat REAL,
+                last_lon REAL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_sessions_state_hb ON device_sessions(state, last_heartbeat_ms DESC);
+            CREATE INDEX IF NOT EXISTS idx_sessions_ref ON device_sessions(sensor_ref, started_at_ms DESC);
+
+            CREATE TABLE IF NOT EXISTS alerts (
+                alert_id TEXT PRIMARY KEY,
+                event_id TEXT,
+                sensor_ref TEXT NOT NULL,
+                category TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                title TEXT NOT NULL,
+                message TEXT NOT NULL,
+                latitude REAL,
+                longitude REAL,
+                geohash TEXT,
+                acknowledged INTEGER NOT NULL DEFAULT 0,
+                created_at_ms INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_alerts_created ON alerts(created_at_ms DESC);
+
+            CREATE TABLE IF NOT EXISTS regional_clusters (
+                cluster_id TEXT PRIMARY KEY,
+                geohash TEXT NOT NULL,
+                city_name TEXT NOT NULL,
+                latitude REAL NOT NULL,
+                longitude REAL NOT NULL,
+                registered_users INTEGER NOT NULL DEFAULT 0,
+                active_sessions INTEGER NOT NULL DEFAULT 0,
+                connected_devices INTEGER NOT NULL DEFAULT 0,
+                critical_count INTEGER NOT NULL DEFAULT 0,
+                warning_count INTEGER NOT NULL DEFAULT 0,
+                max_anomaly REAL NOT NULL DEFAULT 0,
+                avg_accel_mag REAL NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'NORMAL',
+                is_simulated INTEGER NOT NULL DEFAULT 1,
+                updated_at_ms INTEGER NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS phone_trails (
@@ -212,6 +283,23 @@ class GatewayStore {
         }
         if (!cols.has('merkle_proof_json')) {
             this.db.exec('ALTER TABLE events ADD COLUMN merkle_proof_json TEXT');
+        }
+
+        // Idempotent migration for existing live_phones SQLite files
+        const phoneCols = new Set(this.db.prepare('PRAGMA table_info(live_phones)').all().map((c) => c.name));
+        if (!phoneCols.has('geohash')) {
+            this.db.exec("ALTER TABLE live_phones ADD COLUMN geohash TEXT NOT NULL DEFAULT ''");
+        }
+        if (!phoneCols.has('user_id')) {
+            this.db.exec('ALTER TABLE live_phones ADD COLUMN user_id TEXT');
+        }
+        if (!phoneCols.has('session_id')) {
+            this.db.exec('ALTER TABLE live_phones ADD COLUMN session_id TEXT');
+        }
+
+        const deviceCols = new Set(this.db.prepare('PRAGMA table_info(devices)').all().map((c) => c.name));
+        if (!deviceCols.has('user_id')) {
+            this.db.exec('ALTER TABLE devices ADD COLUMN user_id TEXT');
         }
     }
 
@@ -741,17 +829,20 @@ class GatewayStore {
         try {
             this.db.prepare(`
                 INSERT INTO live_phones (
-                    sensor_ref, device_id, device_label, device_model, source_type,
-                    latitude, longitude, accuracy_m, speed_mps, bearing, battery_pct,
+                    sensor_ref, device_id, user_id, session_id, device_label, device_model, source_type,
+                    geohash, latitude, longitude, accuracy_m, speed_mps, bearing, battery_pct,
                     is_sensing, accel_x, accel_y, accel_z, accel_mag, peak_freq_hz,
                     sta_lta_ratio, audio_db, ai_anomaly_score, status, peers_count,
                     signature_status, last_seen_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(sensor_ref) DO UPDATE SET
                     device_id = excluded.device_id,
+                    user_id = COALESCE(excluded.user_id, live_phones.user_id),
+                    session_id = COALESCE(excluded.session_id, live_phones.session_id),
                     device_label = excluded.device_label,
                     device_model = excluded.device_model,
                     source_type = excluded.source_type,
+                    geohash = excluded.geohash,
                     latitude = excluded.latitude,
                     longitude = excluded.longitude,
                     accuracy_m = excluded.accuracy_m,
@@ -774,9 +865,12 @@ class GatewayStore {
             `).run(
                 phone.sensorRef,
                 phone.deviceId,
+                phone.userId ?? null,
+                phone.sessionId ?? null,
                 phone.deviceLabel,
                 phone.deviceModel,
                 phone.sourceType || 'android',
+                phone.geohash || '',
                 phone.latitude,
                 phone.longitude,
                 phone.accuracyM ?? null,
@@ -855,9 +949,12 @@ class GatewayStore {
         const rows = this.db.prepare(`
             SELECT
                 sensor_ref AS sensorRef,
+                user_id AS userId,
+                session_id AS sessionId,
                 device_label AS deviceLabel,
                 device_model AS deviceModel,
                 source_type AS sourceType,
+                geohash,
                 latitude,
                 longitude,
                 accuracy_m AS accuracyM,
@@ -887,6 +984,400 @@ class GatewayStore {
             isSensing: r.isSensing === 1,
             lastSeen: new Date(r.lastSeenMs).toISOString(),
         }));
+    }
+
+    upsertUser({ userId, displayName, role = 'citizen', homeGeohash = null, nowMs = Date.now() }) {
+        this.db.prepare(`
+            INSERT INTO registered_users (user_id, display_name, role, home_geohash, created_at_ms, last_active_ms)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                display_name = COALESCE(excluded.display_name, registered_users.display_name),
+                home_geohash = COALESCE(excluded.home_geohash, registered_users.home_geohash),
+                last_active_ms = excluded.last_active_ms
+        `).run(userId, displayName || userId, role, homeGeohash, nowMs, nowMs);
+    }
+
+    linkDeviceToUser(deviceId, userId) {
+        this.db.prepare('UPDATE devices SET user_id = ? WHERE device_id = ?').run(userId, deviceId);
+    }
+
+    startOrTouchSession({
+        sessionId,
+        sensorRef,
+        deviceId,
+        userId = null,
+        deviceLabel = 'Edge Node',
+        deviceModel = 'Android',
+        sourceType = 'android',
+        lat = null,
+        lon = null,
+        nowMs = Date.now(),
+    }) {
+        this.db.prepare(`
+            INSERT INTO device_sessions (
+                session_id, sensor_ref, device_id, user_id, device_label, device_model, source_type,
+                started_at_ms, last_heartbeat_ms, ended_at_ms, state, packets_count, last_lat, last_lon
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'ACTIVE', 1, ?, ?)
+            ON CONFLICT(session_id) DO UPDATE SET
+                last_heartbeat_ms = excluded.last_heartbeat_ms,
+                ended_at_ms = NULL,
+                state = 'ACTIVE',
+                packets_count = device_sessions.packets_count + 1,
+                last_lat = COALESCE(excluded.last_lat, device_sessions.last_lat),
+                last_lon = COALESCE(excluded.last_lon, device_sessions.last_lon)
+        `).run(
+            sessionId,
+            sensorRef,
+            deviceId,
+            userId,
+            deviceLabel,
+            deviceModel,
+            sourceType,
+            nowMs,
+            nowMs,
+            lat,
+            lon
+        );
+    }
+
+    endSession(sessionId, nowMs = Date.now()) {
+        const info = this.db.prepare(`
+            UPDATE device_sessions
+            SET state = 'ENDED', ended_at_ms = ?
+            WHERE session_id = ? AND state = 'ACTIVE'
+        `).run(nowMs, sessionId);
+        this.db.prepare('UPDATE live_phones SET is_sensing = 0 WHERE session_id = ?').run(sessionId);
+        return info.changes > 0;
+    }
+
+    expireStaleSessions(idleTtlMs = 120_000, nowMs = Date.now()) {
+        const cutoff = nowMs - idleTtlMs;
+        this.db.prepare(`
+            UPDATE device_sessions
+            SET state = 'ENDED', ended_at_ms = ?
+            WHERE state = 'ACTIVE' AND last_heartbeat_ms < ?
+        `).run(nowMs, cutoff);
+    }
+
+    getSessions({ state = null, limit = 50 } = {}) {
+        const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+        const where = state ? 'WHERE state = ?' : '';
+        const stmt = this.db.prepare(`
+            SELECT
+                session_id AS sessionId,
+                sensor_ref AS sensorRef,
+                user_id AS userId,
+                device_label AS deviceLabel,
+                device_model AS deviceModel,
+                source_type AS sourceType,
+                started_at_ms AS startedAtMs,
+                last_heartbeat_ms AS lastHeartbeatMs,
+                ended_at_ms AS endedAtMs,
+                state,
+                packets_count AS packetsCount,
+                last_lat AS lastLat,
+                last_lon AS lastLon
+            FROM device_sessions
+            ${where}
+            ORDER BY last_heartbeat_ms DESC
+            LIMIT ?
+        `);
+        const rows = state ? stmt.all(state, safeLimit) : stmt.all(safeLimit);
+        return rows.map((r) => ({
+            ...r,
+            startedAt: new Date(r.startedAtMs).toISOString(),
+            lastHeartbeat: new Date(r.lastHeartbeatMs).toISOString(),
+            endedAt: r.endedAtMs ? new Date(r.endedAtMs).toISOString() : null,
+        }));
+    }
+
+    insertAlert(alert) {
+        this.db.prepare(`
+            INSERT OR IGNORE INTO alerts (
+                alert_id, event_id, sensor_ref, category, severity, title, message,
+                latitude, longitude, geohash, acknowledged, created_at_ms
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+        `).run(
+            alert.alertId,
+            alert.eventId ?? null,
+            alert.sensorRef,
+            alert.category,
+            alert.severity,
+            alert.title,
+            alert.message,
+            alert.latitude ?? null,
+            alert.longitude ?? null,
+            alert.geohash ?? null,
+            alert.createdAtMs ?? Date.now()
+        );
+    }
+
+    getAlerts({ unacknowledgedOnly = false, limit = 50 } = {}) {
+        const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+        const where = unacknowledgedOnly ? 'WHERE acknowledged = 0' : '';
+        const rows = this.db.prepare(`
+            SELECT
+                alert_id AS alertId,
+                event_id AS eventId,
+                sensor_ref AS sensorRef,
+                category,
+                severity,
+                title,
+                message,
+                latitude,
+                longitude,
+                geohash,
+                acknowledged,
+                created_at_ms AS createdAtMs
+            FROM alerts
+            ${where}
+            ORDER BY created_at_ms DESC
+            LIMIT ?
+        `).all(safeLimit);
+        return rows.map((r) => ({
+            ...r,
+            acknowledged: r.acknowledged === 1,
+            createdAt: new Date(r.createdAtMs).toISOString(),
+        }));
+    }
+
+    acknowledgeAlert(alertId) {
+        const info = this.db.prepare('UPDATE alerts SET acknowledged = 1 WHERE alert_id = ?').run(alertId);
+        return info.changes > 0;
+    }
+
+    getFleetSummary({ connectedWindowMs = 60_000, nowMs = Date.now() } = {}) {
+        const connectedCutoff = nowMs - connectedWindowMs;
+        const usersRow = this.db.prepare('SELECT COUNT(*) AS c FROM registered_users').get();
+        const devicesRow = this.db.prepare('SELECT COUNT(*) AS c FROM devices WHERE revoked = 0').get();
+        const sessionsRow = this.db.prepare("SELECT COUNT(*) AS c FROM device_sessions WHERE state = 'ACTIVE' AND last_heartbeat_ms >= ?").get(connectedCutoff - connectedWindowMs);
+        const connectedRow = this.db.prepare('SELECT COUNT(*) AS c FROM live_phones WHERE last_seen_ms >= ?').get(connectedCutoff);
+        const sensingRow = this.db.prepare('SELECT COUNT(*) AS c FROM live_phones WHERE is_sensing = 1 AND last_seen_ms >= ?').get(connectedCutoff);
+        const alertsRow = this.db.prepare('SELECT COUNT(*) AS c FROM alerts WHERE acknowledged = 0').get();
+        const simRow = this.db.prepare(`
+            SELECT
+                COALESCE(SUM(registered_users), 0) AS regUsers,
+                COALESCE(SUM(active_sessions), 0) AS actSessions,
+                COALESCE(SUM(connected_devices), 0) AS connDevices,
+                COALESCE(SUM(critical_count), 0) AS critCount
+            FROM regional_clusters
+        `).get();
+
+        const liveRegistered = Math.max(usersRow.c, devicesRow.c);
+        return {
+            registeredUsers: liveRegistered + Number(simRow.regUsers || 0),
+            enrolledDevices: devicesRow.c,
+            activeSessions: sessionsRow.c + Number(simRow.actSessions || 0),
+            connectedDevices: connectedRow.c + Number(simRow.connDevices || 0),
+            sensingDevices: sensingRow.c + Number(simRow.connDevices || 0),
+            activeAlerts: alertsRow.c + Number(simRow.critCount || 0),
+            simulatedUsers: Number(simRow.regUsers || 0),
+            livePhysicalDevices: connectedRow.c,
+        };
+    }
+
+    getFilteredDevices({
+        status = null,
+        attestation = null,
+        q = null,
+        minLat = null,
+        maxLat = null,
+        minLon = null,
+        maxLon = null,
+        connectedWindowMs = 60_000,
+        limit = 150,
+        nowMs = Date.now(),
+    } = {}) {
+        const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+        const cutoff = nowMs - connectedWindowMs;
+        const clauses = [];
+        const params = [];
+
+        if (minLat !== null && maxLat !== null && minLon !== null && maxLon !== null) {
+            clauses.push('p.latitude BETWEEN ? AND ? AND p.longitude BETWEEN ? AND ?');
+            params.push(minLat, maxLat, minLon, maxLon);
+        }
+        if (status && status !== 'ALL') {
+            if (status === 'CONNECTED') {
+                clauses.push('p.last_seen_ms >= ?');
+                params.push(cutoff);
+            } else if (status === 'OFFLINE') {
+                clauses.push('p.last_seen_ms < ?');
+                params.push(cutoff);
+            } else {
+                clauses.push('p.status = ?');
+                params.push(status);
+            }
+        }
+        if (attestation && attestation !== 'ALL') {
+            clauses.push('COALESCE(d.security_level, p.signature_status) = ?');
+            params.push(attestation);
+        }
+        if (q && q.trim()) {
+            const like = `%${q.trim()}%`;
+            clauses.push('(p.sensor_ref LIKE ? OR p.device_label LIKE ? OR p.device_model LIKE ? OR p.geohash LIKE ?)');
+            params.push(like, like, like, like);
+        }
+
+        const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+        const rows = this.db.prepare(`
+            SELECT
+                p.sensor_ref AS sensorRef,
+                p.user_id AS userId,
+                p.session_id AS sessionId,
+                p.device_label AS deviceLabel,
+                p.device_model AS deviceModel,
+                p.source_type AS sourceType,
+                p.geohash,
+                p.latitude,
+                p.longitude,
+                p.accuracy_m AS accuracyM,
+                p.speed_mps AS speedMps,
+                p.battery_pct AS batteryPct,
+                p.is_sensing AS isSensing,
+                p.accel_x AS accelX,
+                p.accel_y AS accelY,
+                p.accel_z AS accelZ,
+                p.accel_mag AS accelMag,
+                p.peak_freq_hz AS peakFrequencyHz,
+                p.sta_lta_ratio AS staLtaRatio,
+                p.ai_anomaly_score AS aiAnomalyScore,
+                p.status,
+                p.peers_count AS peersCount,
+                p.signature_status AS signatureStatus,
+                p.last_seen_ms AS lastSeenMs,
+                d.security_level AS securityLevel,
+                d.hardware_tier AS hardwareTier
+            FROM live_phones p
+            LEFT JOIN devices d ON p.device_id = d.device_id
+            ${where}
+            ORDER BY p.last_seen_ms DESC
+            LIMIT ?
+        `).all(...params, safeLimit);
+
+        return rows.map((r) => ({
+            ...r,
+            isSensing: r.isSensing === 1,
+            connected: r.lastSeenMs >= cutoff,
+            securityLevel: r.securityLevel || (r.signatureStatus === 'ecdsa+ml-dsa-65-verified' ? 'TEE' : 'SESSION'),
+            hardwareTier: r.hardwareTier || 'T2',
+            lastSeen: new Date(r.lastSeenMs).toISOString(),
+        }));
+    }
+
+    getSpatialClusters({ precision = 4, connectedWindowMs = 60_000, nowMs = Date.now() } = {}) {
+        const p = Math.max(2, Math.min(6, Math.floor(precision)));
+        const cutoff = nowMs - connectedWindowMs;
+        const liveRows = this.db.prepare(`
+            SELECT
+                substr(geohash, 1, ?) AS cell,
+                AVG(latitude) AS latitude,
+                AVG(longitude) AS longitude,
+                COUNT(*) AS totalDevices,
+                SUM(CASE WHEN last_seen_ms >= ? THEN 1 ELSE 0 END) AS connectedDevices,
+                SUM(CASE WHEN is_sensing = 1 AND last_seen_ms >= ? THEN 1 ELSE 0 END) AS activeSessions,
+                SUM(CASE WHEN status = 'CRITICAL' THEN 1 ELSE 0 END) AS criticalCount,
+                SUM(CASE WHEN status = 'WARNING' THEN 1 ELSE 0 END) AS warningCount,
+                MAX(ai_anomaly_score) AS maxAnomaly,
+                AVG(accel_mag) AS avgAccelMag
+            FROM live_phones
+            WHERE geohash != ''
+            GROUP BY cell
+        `).all(p, cutoff, cutoff);
+
+        const clusters = liveRows.map((r) => ({
+            clusterId: `live-${r.cell}`,
+            geohash: r.cell,
+            cityName: `Cell ${r.cell}`,
+            latitude: Number(r.latitude),
+            longitude: Number(r.longitude),
+            registeredUsers: Number(r.totalDevices),
+            activeSessions: Number(r.activeSessions),
+            connectedDevices: Number(r.connectedDevices),
+            criticalCount: Number(r.criticalCount),
+            warningCount: Number(r.warningCount),
+            maxAnomaly: Number(r.maxAnomaly || 0),
+            avgAccelMag: Number(r.avgAccelMag || 0),
+            status: r.criticalCount > 0 ? 'CRITICAL' : r.warningCount > 0 ? 'WARNING' : 'NORMAL',
+            isSimulated: false,
+        }));
+
+        const simRows = this.db.prepare(`
+            SELECT
+                cluster_id AS clusterId,
+                geohash,
+                city_name AS cityName,
+                latitude,
+                longitude,
+                registered_users AS registeredUsers,
+                active_sessions AS activeSessions,
+                connected_devices AS connectedDevices,
+                critical_count AS criticalCount,
+                warning_count AS warningCount,
+                max_anomaly AS maxAnomaly,
+                avg_accel_mag AS avgAccelMag,
+                status,
+                is_simulated AS isSimulated
+            FROM regional_clusters
+        `).all();
+
+        for (const s of simRows) {
+            clusters.push({
+                ...s,
+                isSimulated: s.isSimulated === 1,
+            });
+        }
+        return clusters;
+    }
+
+    setSimulatedClusters(clusters, nowMs = Date.now()) {
+        this.db.exec('BEGIN IMMEDIATE');
+        try {
+            this.db.prepare('DELETE FROM regional_clusters WHERE is_simulated = 1').run();
+            const stmt = this.db.prepare(`
+                INSERT INTO regional_clusters (
+                    cluster_id, geohash, city_name, latitude, longitude,
+                    registered_users, active_sessions, connected_devices,
+                    critical_count, warning_count, max_anomaly, avg_accel_mag,
+                    status, is_simulated, updated_at_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+            `);
+            for (const c of clusters) {
+                stmt.run(
+                    c.clusterId,
+                    c.geohash,
+                    c.cityName,
+                    c.latitude,
+                    c.longitude,
+                    c.registeredUsers,
+                    c.activeSessions,
+                    c.connectedDevices,
+                    c.criticalCount || 0,
+                    c.warningCount || 0,
+                    c.maxAnomaly || 0.08,
+                    c.avgAccelMag || 0.15,
+                    c.status || 'NORMAL',
+                    nowMs
+                );
+            }
+            this.db.exec('COMMIT');
+        } catch (err) {
+            this.db.exec('ROLLBACK');
+            throw err;
+        }
+    }
+
+    clearSimulatedClusters() {
+        this.db.prepare('DELETE FROM regional_clusters WHERE is_simulated = 1').run();
+    }
+
+    pruneRetention({
+        sessionRetentionMs = 24 * 60 * 60 * 1000,
+        alertRetentionMs = 7 * 24 * 60 * 60 * 1000,
+        nowMs = Date.now(),
+    } = {}) {
+        this.db.prepare("DELETE FROM device_sessions WHERE state = 'ENDED' AND ended_at_ms < ?").run(nowMs - sessionRetentionMs);
+        this.db.prepare('DELETE FROM alerts WHERE acknowledged = 1 AND created_at_ms < ?').run(nowMs - alertRetentionMs);
     }
 
     getAllPhoneTrails(limitPerPhone = 120) {
