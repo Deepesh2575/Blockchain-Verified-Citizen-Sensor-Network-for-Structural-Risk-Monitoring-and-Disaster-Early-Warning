@@ -41,10 +41,10 @@ class FederatedLearningWorker(appContext: Context, workerParams: WorkerParameter
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val ctx = applicationContext
-        val baseUrl = BuildConfig.GATEWAY_BASE_URL.trimEnd('/')
         val deviceIdProvider = DeviceIdProvider(ctx)
         val cryptoSigner = CryptoSigner(ctx)
-        val syncManager = GatewaySyncManager(ctx, baseUrl)
+        val syncManager = GatewaySyncManager(ctx)
+        val baseUrl = syncManager.getGatewayUrl()
 
         if (!syncManager.ensureEnrolled()) {
             Log.w(TAG, "Skipping FL round: device not enrolled with gateway.")

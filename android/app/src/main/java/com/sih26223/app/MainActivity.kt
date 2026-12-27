@@ -26,6 +26,7 @@ import androidx.core.content.ContextCompat
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.sih26223.app.databinding.ActivityMainBinding
+import com.sih26223.sensing.BuildConfig
 import com.sih26223.sensing.MobileSensingLayer
 import com.sih26223.sensing.comms.BleMeshRouter
 import com.sih26223.sensing.model.OrientationInvariantFeatures
@@ -178,21 +179,21 @@ class MainActivity : AppCompatActivity() {
         val input = EditText(this).apply {
             inputType = InputType.TYPE_TEXT_VARIATION_URI
             setText(gatewaySyncManager.getGatewayUrl())
-            hint = "http://192.168.1.10:4000"
+            hint = BuildConfig.GATEWAY_BASE_URL
         }
         container.addView(input)
 
         AlertDialog.Builder(this)
             .setTitle("Gateway Server URL")
-            .setMessage("Global Cloud: https://your-gateway.onrender.com\nUSB ADB: http://127.0.0.1:4000\nWi-Fi LAN: http://10.12.98.225:4000\nEmulator: http://10.0.2.2:4000")
+            .setMessage("Global Cloud: ${BuildConfig.GATEWAY_BASE_URL}\nUSB ADB: http://127.0.0.1:4000\nWi-Fi LAN: http://10.12.98.225:4000\nEmulator: http://10.0.2.2:4000")
             .setView(container)
             .setPositiveButton("Save & Test") { _, _ ->
                 val updated = gatewaySyncManager.setGatewayUrl(input.text.toString())
                 binding.tvGatewayUrl.text = updated
                 checkGatewayHealth()
             }
-            .setNeutralButton("LAN Preset") { _, _ ->
-                val updated = gatewaySyncManager.setGatewayUrl("http://10.12.98.225:4000")
+            .setNeutralButton("Cloud Preset") { _, _ ->
+                val updated = gatewaySyncManager.setGatewayUrl(BuildConfig.GATEWAY_BASE_URL)
                 binding.tvGatewayUrl.text = updated
                 checkGatewayHealth()
             }

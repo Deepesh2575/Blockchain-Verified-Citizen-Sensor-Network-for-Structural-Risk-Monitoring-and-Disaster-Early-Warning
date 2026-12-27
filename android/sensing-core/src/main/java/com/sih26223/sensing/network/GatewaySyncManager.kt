@@ -59,14 +59,36 @@ class GatewaySyncManager(
     companion object {
         private const val TAG = "GatewaySyncManager"
         private const val PREF_GATEWAY_URL = "gateway_base_url"
+        private const val PREF_CLOUD_MIGRATED_V1 = "gateway_cloud_default_migrated_v1"
+
+        private val LEGACY_LOCAL_URLS = setOf(
+            "http://10.0.2.2:4000",
+            "http://127.0.0.1:4000",
+            "http://10.12.98.225:4000"
+        )
 
         fun normalizeUrl(raw: String): String {
             var trimmed = raw.trim().trimEnd('/')
             if (trimmed.isEmpty()) return BuildConfig.GATEWAY_BASE_URL.trimEnd('/')
             if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) {
-                trimmed = "http://$trimmed"
+                trimmed = if (trimmed.startsWith("localhost") || trimmed.firstOrNull()?.isDigit() == true) {
+                    "http://$trimmed"
+                } else {
+                    "https://$trimmed"
+                }
             }
             return trimmed
+        }
+    }
+
+    init {
+        // Migrate phones that previously cached an emulator/LAN dev URL so they use the global cloud gateway.
+        if (!prefs.getBoolean(PREF_CLOUD_MIGRATED_V1, false)) {
+            val saved = prefs.getString(PREF_GATEWAY_URL, null)?.trim()?.trimEnd('/')
+            if (saved != null && saved in LEGACY_LOCAL_URLS) {
+                prefs.edit().remove(PREF_GATEWAY_URL).apply()
+            }
+            prefs.edit().putBoolean(PREF_CLOUD_MIGRATED_V1, true).apply()
         }
     }
 
@@ -85,11 +107,12 @@ class GatewaySyncManager(
 
     suspend fun pingGateway(): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         val url = "${getGatewayUrl()}/api/health"
+        val isHttps = url.startsWith("https://")
         try {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 3500
-                readTimeout = 3500
+                connectTimeout = if (isHttps) 15000 else 3500
+                readTimeout = if (isHttps) 20000 else 3500
             }
             try {
                 val code = conn.responseCode
@@ -446,8 +469,9 @@ class GatewaySyncManager(
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             connection.setRequestProperty("Accept", "application/json")
             connection.doOutput = true
-            connection.connectTimeout = 5000
-            connection.readTimeout = 5000
+            val isHttps = endpointUrl.startsWith("https://")
+            connection.connectTimeout = if (isHttps) 15000 else 5000
+            connection.readTimeout = if (isHttps) 20000 else 5000
 
             OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { writer ->
                 writer.write(jsonBody)

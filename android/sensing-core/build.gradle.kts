@@ -17,7 +17,7 @@ android {
 
         val gatewayBaseUrl = (project.findProperty("GATEWAY_BASE_URL") as String?)
             ?: System.getenv("GATEWAY_BASE_URL")
-            ?: "http://10.0.2.2:4000"
+            ?: "https://sih26223-gateway.onrender.com"
         buildConfigField("String", "GATEWAY_BASE_URL", "\"$gatewayBaseUrl\"")
     }
 
