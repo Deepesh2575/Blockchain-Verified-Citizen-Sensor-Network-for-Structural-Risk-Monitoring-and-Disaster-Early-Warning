@@ -31,10 +31,7 @@ services:
     dockerfilePath: ./Dockerfile
     plan: free
     envVars:
-      - key: NEXT_PUBLIC_GATEWAY_URL
-        fromService:
-          type: web
-          name: sih26223-gateway
-          property: url
-      - key: NEXT_PUBLIC_GATEWAY_TOKEN
-        value: "REPLACE_WITH_GATEWAY_READ_API_TOKEN"
+      - key: GATEWAY_PUBLIC_URL
+        value: "https://sih26223-gateway.onrender.com"
+      - key: GATEWAY_READ_TOKEN
+        sync: false
