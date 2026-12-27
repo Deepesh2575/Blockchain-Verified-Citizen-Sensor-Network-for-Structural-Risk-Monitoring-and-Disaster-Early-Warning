@@ -50,7 +50,7 @@ import {
   ResponsiveContainer
 } from "recharts";
 import { useCommandFeed } from "@/lib/command/useCommandFeed";
-import { gatewayAuthHeaders, gatewayOrigin } from "@/lib/command/gateway";
+import { gatewayAuthHeaders, gatewayOrigin, setStoredGatewayOrigin } from "@/lib/command/gateway";
 import { fetchAndVerifyEventProof, type MerkleProofBundle } from "@/lib/merkleVerify";
 import type { GlobeSelection } from "@/components/godseye/CesiumGlobe";
 import MultiPhoneTracker from "@/components/MultiPhoneTracker";
@@ -381,6 +381,11 @@ export default function DisasterCommandCenter() {
   const [deviceStatusFilter, setDeviceStatusFilter] = useState<string>("ALL");
   const [deviceSearchQuery, setDeviceSearchQuery] = useState<string>("");
   const [scaleSimBusy, setScaleSimBusy] = useState(false);
+  const [gatewayInputUrl, setGatewayInputUrl] = useState<string>("");
+
+  useEffect(() => {
+    setGatewayInputUrl(gatewayOrigin());
+  }, []);
 
   const loadSessions = async () => {
     try {
@@ -1745,9 +1750,35 @@ export default function DisasterCommandCenter() {
             </h2>
             <div className="grid grid-cols-2 gap-6">
               <div className="panel p-5 space-y-4">
-                <h3 className="text-sm font-bold text-cyan-400">ENDPOINTS & TESTNET CONTRACTS</h3>
+                <h3 className="text-sm font-bold text-cyan-400">GLOBAL GATEWAY &amp; TESTNET CONTRACTS</h3>
                 <div className="space-y-2 text-slate-300">
-                  <div>Backend Gateway: <span className="text-white">{gatewayOrigin()}</span></div>
+                  <div>Active Gateway: <span className="text-white">{gatewayOrigin()}</span></div>
+                  <div className="flex gap-2 pt-1">
+                    <input
+                      value={gatewayInputUrl}
+                      onChange={(e) => setGatewayInputUrl(e.target.value)}
+                      placeholder="https://your-gateway.onrender.com"
+                      className="flex-1 bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
+                    />
+                    <button
+                      onClick={() => {
+                        setStoredGatewayOrigin(gatewayInputUrl);
+                        window.location.reload();
+                      }}
+                      className="px-3 py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 text-white font-bold cursor-pointer"
+                    >
+                      Save
+                    </button>
+                    <button
+                      onClick={() => {
+                        setStoredGatewayOrigin("");
+                        window.location.reload();
+                      }}
+                      className="px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  </div>
                   <div>Parametric Trigger: <span className="text-cyan-400">k-of-n ECDSA + ReliefToken Pull-Payment (Testnet Only)</span></div>
                   <div>Event Anchoring: <span className="text-green-400">Sorted-Pair Keccak-256 MerkleEventAnchor</span></div>
                   <div>ZK Circuit: <span className="text-green-400">Circom Groth16 BN254 (432 constraints)</span></div>

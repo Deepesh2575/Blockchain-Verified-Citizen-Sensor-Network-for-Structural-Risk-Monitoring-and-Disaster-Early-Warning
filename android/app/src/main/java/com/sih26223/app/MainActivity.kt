@@ -139,7 +139,23 @@ class MainActivity : AppCompatActivity() {
     private fun checkGatewayHealth() {
         uiScope.launch {
             binding.tvGatewayState.text = "GATEWAY: CHECKING..."
-            val (ok, msg) = gatewaySyncManager.pingGateway()
+            var (ok, msg) = gatewaySyncManager.pingGateway()
+            if (!ok && gatewaySyncManager.getGatewayUrl().contains("10.0.2.2")) {
+                // Physical phone fallback: try USB adb reverse (127.0.0.1:4000) then LAN IP
+                for (candidate in listOf("http://127.0.0.1:4000", "http://10.12.98.225:4000")) {
+                    gatewaySyncManager.setGatewayUrl(candidate)
+                    val probe = gatewaySyncManager.pingGateway()
+                    if (probe.first) {
+                        ok = true
+                        msg = probe.second
+                        binding.tvGatewayUrl.text = candidate
+                        break
+                    }
+                }
+                if (!ok) {
+                    gatewaySyncManager.setGatewayUrl("http://10.0.2.2:4000")
+                }
+            }
             if (ok) {
                 binding.tvGatewayState.text = "GATEWAY: CONNECTED ($msg)"
                 binding.tvGatewayState.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.statusListening))
@@ -168,7 +184,7 @@ class MainActivity : AppCompatActivity() {
 
         AlertDialog.Builder(this)
             .setTitle("Gateway Server URL")
-            .setMessage("Use 10.0.2.2:4000 for Emulator, 127.0.0.1:4000 with adb reverse, or your PC's Wi-Fi IP (e.g. http://10.12.98.225:4000) for real phones.")
+            .setMessage("Global Cloud: https://your-gateway.onrender.com\nUSB ADB: http://127.0.0.1:4000\nWi-Fi LAN: http://10.12.98.225:4000\nEmulator: http://10.0.2.2:4000")
             .setView(container)
             .setPositiveButton("Save & Test") { _, _ ->
                 val updated = gatewaySyncManager.setGatewayUrl(input.text.toString())

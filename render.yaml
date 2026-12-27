@@ -1,27 +1,40 @@
 services:
   - type: web
-    name: citizen-sensor-gateway
-    runtime: node
-    plan: free
+    name: sih26223-gateway
+    runtime: docker
     rootDir: backend-gateway
-    buildCommand: npm ci
-    startCommand: npm start
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
     envVars:
-      - key: NODE_VERSION
-        value: 22.14.0
+      - key: PORT
+        value: "4000"
+      - key: CORS_ORIGINS
+        value: "https://*.onrender.com,https://*.vercel.app,http://localhost:3000"
+      - key: READ_API_TOKEN
+        generateValue: true
+      - key: PUBLIC_FEED_SALT
+        generateValue: true
+      - key: AUTH_TICKET_SECRET
+        generateValue: true
+      - key: ALLOW_DEV_ATTESTATION
+        value: "false"
+      - key: SIMULATION
+        value: "false"
+      - key: SQLITE_DB_PATH
+        value: "/app/data/gateway.db"
 
   - type: web
-    name: citizen-sensor-dashboard
-    runtime: node
-    plan: free
+    name: sih26223-dashboard
+    runtime: docker
     rootDir: my-app
-    buildCommand: npm ci && npm run build
-    startCommand: npm run start
+    dockerfilePath: ./Dockerfile
+    plan: free
     envVars:
-      - key: NODE_VERSION
-        value: 22.14.0
       - key: NEXT_PUBLIC_GATEWAY_URL
         fromService:
           type: web
-          name: citizen-sensor-gateway
-          property: host
+          name: sih26223-gateway
+          property: url
+      - key: NEXT_PUBLIC_GATEWAY_TOKEN
+        value: "REPLACE_WITH_GATEWAY_READ_API_TOKEN"

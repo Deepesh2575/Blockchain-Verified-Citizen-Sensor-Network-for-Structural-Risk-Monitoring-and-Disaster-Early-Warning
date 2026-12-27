@@ -318,7 +318,15 @@ function createGatewayApp(options = {}) {
     function corsOriginCheck(origin, callback) {
         // Non-browser clients (Android app, curl, server-to-server) send no Origin header
         if (!origin) return callback(null, true);
-        if (allowedOrigins.has(origin)) return callback(null, true);
+        if (allowedOrigins.has('*') || allowedOrigins.has(origin)) return callback(null, true);
+        for (const pattern of allowedOrigins) {
+            if (pattern.includes('*')) {
+                const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]+');
+                if (new RegExp(`^${escaped}$`, 'i').test(origin)) {
+                    return callback(null, true);
+                }
+            }
+        }
         if (allowLanCors) {
             try {
                 const parsedOrigin = new URL(origin);
@@ -416,6 +424,14 @@ function createGatewayApp(options = {}) {
         }
         return next();
     }
+
+    app.get('/', (req, res) => {
+        res.json({
+            service: 'SIH26223 Verification Gateway',
+            status: 'ok',
+            health: '/api/health',
+        });
+    });
 
     app.get('/api/health', (req, res) => {
         let storedEvents = 0;

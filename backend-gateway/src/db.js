@@ -164,10 +164,6 @@ class GatewayStore {
                 last_seen_ms INTEGER NOT NULL
             );
 
-            CREATE INDEX IF NOT EXISTS idx_live_phones_geohash ON live_phones(geohash);
-            CREATE INDEX IF NOT EXISTS idx_live_phones_coords ON live_phones(latitude, longitude);
-            CREATE INDEX IF NOT EXISTS idx_live_phones_last_seen ON live_phones(last_seen_ms DESC);
-
             CREATE TABLE IF NOT EXISTS registered_users (
                 user_id TEXT PRIMARY KEY,
                 display_name TEXT NOT NULL,
@@ -301,6 +297,12 @@ class GatewayStore {
         if (!deviceCols.has('user_id')) {
             this.db.exec('ALTER TABLE devices ADD COLUMN user_id TEXT');
         }
+
+        this.db.exec(`
+            CREATE INDEX IF NOT EXISTS idx_live_phones_geohash ON live_phones(geohash);
+            CREATE INDEX IF NOT EXISTS idx_live_phones_coords ON live_phones(latitude, longitude);
+            CREATE INDEX IF NOT EXISTS idx_live_phones_last_seen ON live_phones(last_seen_ms DESC);
+        `);
     }
 
     createChallenge({ challenge, deviceId, createdAtMs, expiresAtMs }) {
