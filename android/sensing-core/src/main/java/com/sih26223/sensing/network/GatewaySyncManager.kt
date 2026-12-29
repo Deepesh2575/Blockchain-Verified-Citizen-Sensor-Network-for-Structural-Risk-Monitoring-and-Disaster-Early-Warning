@@ -111,8 +111,8 @@ class GatewaySyncManager(
         try {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = if (isHttps) 15000 else 3500
-                readTimeout = if (isHttps) 20000 else 3500
+                connectTimeout = if (isHttps) 30000 else 3500
+                readTimeout = if (isHttps) 55000 else 3500
             }
             try {
                 val code = conn.responseCode
@@ -536,8 +536,8 @@ class GatewaySyncManager(
             connection.setRequestProperty("Accept", "application/json")
             connection.doOutput = true
             val isHttps = endpointUrl.startsWith("https://")
-            connection.connectTimeout = if (isHttps) 15000 else 5000
-            connection.readTimeout = if (isHttps) 20000 else 5000
+            connection.connectTimeout = if (isHttps) 30000 else 5000
+            connection.readTimeout = if (isHttps) 55000 else 5000
 
             OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { writer ->
                 writer.write(jsonBody)

@@ -113,6 +113,14 @@ class SecureObservationStore(
     }
 
     companion object {
+        init {
+            try {
+                System.loadLibrary("sqlcipher")
+            } catch (_: UnsatisfiedLinkError) {
+                // Unit tests running on host JVM do not load Android native libraries
+            }
+        }
+
         fun derivePassphrase(context: Context): ByteArray {
             val master = androidx.security.crypto.MasterKey.Builder(context)
                 .setKeyScheme(androidx.security.crypto.MasterKey.KeyScheme.AES256_GCM)

@@ -10,6 +10,8 @@ import com.sih26223.sensing.model.GnssCapability
 import com.sih26223.sensing.model.SensorAvailability
 import com.sih26223.sensing.util.DeviceIdProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.TimeUnit
@@ -29,12 +31,12 @@ class GnssCapabilityProbe(private val context: Context) {
         }
 
         val client = LocationServices.getFusedLocationProviderClient(context)
-        val location = withTimeoutOrNull(8_000L) {
+        val location = withTimeoutOrNull(3_000L) {
             try {
                 Tasks.await(
-                    client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null),
-                    7,
-                    TimeUnit.SECONDS
+                    client.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, null),
+                    2500,
+                    TimeUnit.MILLISECONDS
                 )
             } catch (_: SecurityException) {
                 null
@@ -80,37 +82,40 @@ class DeviceCapabilityProfiler(
     private val gnssProbe: GnssCapabilityProbe = GnssCapabilityProbe(context),
     private val deviceIdProvider: DeviceIdProvider = DeviceIdProvider(context)
 ) {
-    suspend fun profile(hasLocationPermission: Boolean): com.sih26223.sensing.model.DeviceCapabilityReport {
-        val ramMb = (context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager)
-            .let { am ->
-                val info = android.app.ActivityManager.MemoryInfo()
-                am.getMemoryInfo(info)
-                (info.totalMem / (1024 * 1024)).toInt()
-            }
+    suspend fun profile(hasLocationPermission: Boolean): com.sih26223.sensing.model.DeviceCapabilityReport =
+        coroutineScope {
+            val ramMb = (context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager)
+                .let { am ->
+                    val info = android.app.ActivityManager.MemoryInfo()
+                    am.getMemoryInfo(info)
+                    (info.totalMem / (1024 * 1024)).toInt()
+                }
 
-        val sensors = sensorProbe.probeAll().toMutableMap()
-        val gnss = gnssProbe.probe(hasLocationPermission)
-        sensors[com.sih26223.sensing.model.SensorKind.GPS] = com.sih26223.sensing.model.SensorProbeResult(
-            kind = com.sih26223.sensing.model.SensorKind.GPS,
-            availability = gnss.availability,
-            qualityScore = gnss.qualityScore
-        )
+            val sensorsDeferred = async { sensorProbe.probeAll() }
+            val gnssDeferred = async { gnssProbe.probe(hasLocationPermission) }
+            val sensors = sensorsDeferred.await().toMutableMap()
+            val gnss = gnssDeferred.await()
+            sensors[com.sih26223.sensing.model.SensorKind.GPS] = com.sih26223.sensing.model.SensorProbeResult(
+                kind = com.sih26223.sensing.model.SensorKind.GPS,
+                availability = gnss.availability,
+                qualityScore = gnss.qualityScore
+            )
 
-        val tier = DeviceTierClassifier.classify(ramMb, sensors, gnss)
-        val score = DeviceTierClassifier.computeCapabilityScore(tier, sensors, gnss)
-        val profile = SamplingProfileFactory.forTier(tier, ramMb)
-        val integrity = IntegrityChecker.probe()
+            val tier = DeviceTierClassifier.classify(ramMb, sensors, gnss)
+            val score = DeviceTierClassifier.computeCapabilityScore(tier, sensors, gnss)
+            val profile = SamplingProfileFactory.forTier(tier, ramMb)
+            val integrity = IntegrityChecker.probe()
 
-        return com.sih26223.sensing.model.DeviceCapabilityReport(
-            deviceId = deviceIdProvider.getOrCreateDeviceId(),
-            profiledAtEpochMs = System.currentTimeMillis(),
-            ramClassMb = ramMb,
-            tier = tier,
-            capabilityScore = score,
-            sensors = sensors,
-            gnss = gnss,
-            integrityFlags = integrity,
-            recommendedSamplingProfile = profile.name
-        )
-    }
+            com.sih26223.sensing.model.DeviceCapabilityReport(
+                deviceId = deviceIdProvider.getOrCreateDeviceId(),
+                profiledAtEpochMs = System.currentTimeMillis(),
+                ramClassMb = ramMb,
+                tier = tier,
+                capabilityScore = score,
+                sensors = sensors,
+                gnss = gnss,
+                integrityFlags = integrity,
+                recommendedSamplingProfile = profile.name
+            )
+        }
 }

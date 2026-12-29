@@ -6,13 +6,18 @@ import android.hardware.SensorManager
 import com.sih26223.sensing.model.SensorAvailability
 import com.sih26223.sensing.model.SensorKind
 import com.sih26223.sensing.model.SensorProbeResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
  * Probes each hardware sensor for availability, max rate, noise floor, and quality score.
- * Runs a short calibration window (~2 s) per sensor.
+ * Runs a short parallel calibration window (~1.2 s across all sensors).
  */
 class SensorCapabilityProbe(
     private val context: Context,
@@ -21,13 +26,15 @@ class SensorCapabilityProbe(
     private val sensorManager: SensorManager =
         context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
 
-    suspend fun probeAll(): Map<SensorKind, SensorProbeResult> {
-        return SensorKind.entries.associateWith { kind ->
-            when (kind) {
-                SensorKind.GPS -> probeGpsPlaceholder()
-                else -> probeHardwareSensor(kind)
+    suspend fun probeAll(): Map<SensorKind, SensorProbeResult> = coroutineScope {
+        SensorKind.entries.map { kind ->
+            async(Dispatchers.Default) {
+                kind to when (kind) {
+                    SensorKind.GPS -> probeGpsPlaceholder()
+                    else -> probeHardwareSensor(kind)
+                }
             }
-        }
+        }.awaitAll().toMap()
     }
 
     private suspend fun probeHardwareSensor(kind: SensorKind): SensorProbeResult {
@@ -40,7 +47,7 @@ class SensorCapabilityProbe(
             .maxOrNull()
             ?: (1_000_000f / sensor.minDelay.coerceAtLeast(1))
 
-        val samples = collectSamples(sensor, sampleCount = 128, intervalUs = sensor.minDelay.coerceAtLeast(20_000))
+        val samples = collectSamples(sensor, sampleCount = 64, intervalUs = sensor.minDelay.coerceAtLeast(20_000))
         if (samples.isEmpty()) {
             return SensorProbeResult(
                 kind = kind,
@@ -81,15 +88,13 @@ class SensorCapabilityProbe(
         sampleCount: Int,
         intervalUs: Int
     ): List<FloatArray> {
-        val buffer = mutableListOf<FloatArray>()
-        val latch = java.util.concurrent.CountDownLatch(1)
+        val buffer = CopyOnWriteArrayList<FloatArray>()
 
         val listener = object : android.hardware.SensorEventListener {
             override fun onSensorChanged(event: android.hardware.SensorEvent) {
                 buffer.add(event.values.copyOf())
                 if (buffer.size >= sampleCount) {
                     sensorManager.unregisterListener(this)
-                    latch.countDown()
                 }
             }
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -102,12 +107,12 @@ class SensorCapabilityProbe(
         )
         if (!registered) return emptyList()
 
-        val deadline = System.currentTimeMillis() + 3_000L
+        val deadline = System.currentTimeMillis() + 1_200L
         while (buffer.size < sampleCount && System.currentTimeMillis() < deadline) {
-            delay(50)
+            delay(40)
         }
         sensorManager.unregisterListener(listener)
-        return buffer
+        return buffer.toList()
     }
 
     private fun missing(kind: SensorKind) = SensorProbeResult(

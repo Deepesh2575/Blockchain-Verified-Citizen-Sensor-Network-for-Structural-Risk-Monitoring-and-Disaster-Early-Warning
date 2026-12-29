@@ -207,7 +207,7 @@
                                 android:id="@+id/tvGatewayUrl"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="http://10.0.2.2:4000"
+                                android:text="https://sih26223-gateway.onrender.com"
                                 android:textColor="@color/textSecondary"
                                 android:textSize="11sp"
                                 android:fontFamily="monospace" />
