@@ -111,7 +111,7 @@ export default function MultiPhoneTracker({
       center: [activePhone.longitude, activePhone.latitude],
       duration: 850,
     });
-  }, [followSelected, activePhone?.latitude, activePhone?.longitude, activePhone?.sensorRef]);
+  }, [followSelected, activePhone, mapRef]);
 
   const trailGeoJson = useMemo(() => {
     const features: GeoJSON.Feature<GeoJSON.LineString>[] = [];

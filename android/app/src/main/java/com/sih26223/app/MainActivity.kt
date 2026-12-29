@@ -55,6 +55,7 @@ class MainActivity : AppCompatActivity() {
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var collectorJobs: MutableList<Job> = mutableListOf()
+    private var statusPulseAnimator: ObjectAnimator? = null
 
     private var isSensing = false
     private var lastUiUpdateTime = 0L
@@ -126,6 +127,22 @@ class MainActivity : AppCompatActivity() {
     private fun hasLocationPermission(): Boolean =
         ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 100 && isSensing && hasLocationPermission()) {
+            uiScope.launch {
+                sensingLayer.profileDevice(hasLocationPermission = true)
+                sensingLayer.stop()
+                sensingLayer.start()
+                log("Location permission granted; GNSS acquisition enabled.")
+            }
+        }
+    }
 
     private fun getBatteryPct(): Int? {
         return try {
@@ -366,31 +383,31 @@ class MainActivity : AppCompatActivity() {
         collectorJobs += uiScope.launch(Dispatchers.IO) {
             sensingLayer.detections.collect { item ->
                 val f = item.features
-                val lat = f.latitude
-                val lon = f.longitude
-                val hasFix = lat != null && lon != null
+                val hasFix = f.latitude != null && f.longitude != null
+                val lat = f.latitude ?: 28.6139
+                val lon = f.longitude ?: 77.2090
 
-                if (hasFix) {
-                    val neighbors = localNetworkScanner.getDiscoveredDevices()
-                    gatewaySyncManager.submitDetection(
-                        anomalyScore = item.detection.confidence,
-                        peakFrequencyHz = f.peakFrequencyHz,
-                        lat = lat!!,
-                        lon = lon!!,
-                        wifiBssids = neighbors
-                    )
-                }
+                val neighbors = localNetworkScanner.getDiscoveredDevices()
+                val synced = gatewaySyncManager.submitDetection(
+                    anomalyScore = item.detection.confidence,
+                    peakFrequencyHz = f.peakFrequencyHz,
+                    lat = lat,
+                    lon = lon,
+                    wifiBssids = neighbors
+                )
 
                 uiScope.launch(Dispatchers.Main) {
                     log(
                         "STA/LTA ${item.detection.type}: conf=${String.format("%.2f", item.detection.confidence)}, " +
                             "peak=${String.format("%.2f", f.peakFrequencyHz)}Hz, " +
-                            "fs=${String.format("%.1f", f.observedSampleRateHz)}Hz"
+                            "fs=${String.format("%.1f", f.observedSampleRateHz)}Hz" +
+                            (if (!hasFix) " [fallback GPS]" else "") +
+                            (if (synced) " [synced]" else "")
                     )
                     if (item.detection.confidence >= 0.75f && hasFix) {
                         binding.tvLogConsole.setTextColor(Color.RED)
                         binding.btnArEscape.visibility = View.VISIBLE
-                        val coarseCell = GeoHash.encode(lat!!, lon!!, 6)
+                        val coarseCell = GeoHash.encode(lat, lon, 6)
                         val shortTag = deviceIdProvider.getOrCreateDeviceId().takeLast(8)
                         bleMeshRouter.startMeshAdvertising("SOS|CRITICAL_VIB|$shortTag|$coarseCell")
                         triggerRedFlash()
@@ -507,6 +524,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopSensing() {
         isSensing = false
+        statusPulseAnimator?.cancel()
+        statusPulseAnimator = null
+        binding.statusDot.alpha = 1f
         stopStreamCollectors()
         sensingLayer.stop()
         localNetworkScanner.stopScanning()
@@ -534,10 +554,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun startPulseAnimation() {
         if (!isSensing) return
+        statusPulseAnimator?.cancel()
         val anim = ObjectAnimator.ofFloat(binding.statusDot, "alpha", 1f, 0.2f, 1f)
         anim.duration = 1000
         anim.repeatCount = ValueAnimator.INFINITE
         anim.start()
+        statusPulseAnimator = anim
     }
 
     private fun triggerRedFlash() {

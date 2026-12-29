@@ -57,18 +57,20 @@ export default function MobileSensorCompanion() {
   };
 
   useEffect(() => {
-    const savedId = window.localStorage.getItem("csn_mobile_device_id");
-    const id = savedId || `web_phone_${Math.random().toString(36).slice(2, 10)}`;
-    if (!savedId) window.localStorage.setItem("csn_mobile_device_id", id);
-    setDeviceId(id);
+    const timeoutId = window.setTimeout(() => {
+      const savedId = window.localStorage.getItem("csn_mobile_device_id");
+      const id = savedId || `web_phone_${Math.random().toString(36).slice(2, 10)}`;
+      if (!savedId) window.localStorage.setItem("csn_mobile_device_id", id);
+      setDeviceId(id);
 
-    const ua = navigator.userAgent || "";
-    const modelGuess = /Android/i.test(ua)
-      ? "Android Mobile Web"
-      : /iPhone|iPad/i.test(ua)
-      ? "iOS Mobile Web"
-      : "Mobile Browser Node";
-    setDeviceLabel(`${modelGuess} (${id.slice(-4).toUpperCase()})`);
+      const ua = navigator.userAgent || "";
+      const modelGuess = /Android/i.test(ua)
+        ? "Android Mobile Web"
+        : /iPhone|iPad/i.test(ua)
+        ? "iOS Mobile Web"
+        : "Mobile Browser Node";
+      setDeviceLabel(`${modelGuess} (${id.slice(-4).toUpperCase()})`);
+    }, 0);
 
     if ("getBattery" in navigator) {
       (navigator as unknown as { getBattery: () => Promise<{ level: number }> })
@@ -76,6 +78,7 @@ export default function MobileSensorCompanion() {
         .then((b) => setBatteryPct(Math.round(b.level * 100)))
         .catch(() => {});
     }
+    return () => window.clearTimeout(timeoutId);
   }, []);
 
   useEffect(() => {

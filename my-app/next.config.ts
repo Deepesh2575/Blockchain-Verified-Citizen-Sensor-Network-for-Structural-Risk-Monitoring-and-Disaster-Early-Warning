@@ -7,6 +7,9 @@ const allowedDevOrigins = process.env.ALLOWED_DEV_ORIGINS
 const nextConfig: NextConfig = {
   ...(allowedDevOrigins && allowedDevOrigins.length > 0 ? { allowedDevOrigins } : {}),
   transpilePackages: ["cesium"],
+  turbopack: {
+    root: process.cwd(),
+  },
 };
 
 export default nextConfig;

@@ -2,11 +2,13 @@ package com.sih26223.sensing.sensing
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.location.Location
 import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import com.sih26223.sensing.model.SensorAvailability
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +36,20 @@ class GnssAcquisitionManager(context: Context) {
         private set
 
     private var callback: LocationCallback? = null
+    private var currentLocationToken: CancellationTokenSource? = null
+
+    private fun recordLocation(loc: Location) {
+        val mock = loc.isFromMockProvider
+        availability = if (mock) SensorAvailability.HARDWARE_DISABLED else SensorAvailability.AVAILABLE
+        _latestFix.value = GnssFix(
+            latitude = loc.latitude,
+            longitude = loc.longitude,
+            accuracyM = loc.accuracy,
+            speedMps = loc.speed.coerceAtLeast(0f),
+            timestampMs = loc.time,
+            isMock = mock
+        )
+    }
 
     @SuppressLint("MissingPermission")
     fun start(intervalMs: Long) {
@@ -45,36 +61,24 @@ class GnssAcquisitionManager(context: Context) {
 
         client.lastLocation.addOnSuccessListener { loc ->
             if (loc != null && _latestFix.value == null) {
-                val mock = loc.isFromMockProvider
-                availability = if (mock) SensorAvailability.HARDWARE_DISABLED else SensorAvailability.AVAILABLE
-                _latestFix.value = GnssFix(
-                    latitude = loc.latitude,
-                    longitude = loc.longitude,
-                    accuracyM = loc.accuracy,
-                    speedMps = loc.speed.coerceAtLeast(0f),
-                    timestampMs = loc.time,
-                    isMock = mock
-                )
+                recordLocation(loc)
             }
         }
+
+        // Fast balanced-power request acquires Wi-Fi/Cell fix indoors in ~1-2s when GPS cache is cold
+        val cts = CancellationTokenSource()
+        currentLocationToken = cts
+        client.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, cts.token)
+            .addOnSuccessListener { loc ->
+                if (loc != null && _latestFix.value == null) {
+                    recordLocation(loc)
+                }
+            }
 
         val cb = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 val loc = result.lastLocation ?: return
-                val mock = loc.isFromMockProvider
-                availability = if (mock) {
-                    SensorAvailability.HARDWARE_DISABLED
-                } else {
-                    SensorAvailability.AVAILABLE
-                }
-                _latestFix.value = GnssFix(
-                    latitude = loc.latitude,
-                    longitude = loc.longitude,
-                    accuracyM = loc.accuracy,
-                    speedMps = loc.speed.coerceAtLeast(0f),
-                    timestampMs = loc.time,
-                    isMock = mock
-                )
+                recordLocation(loc)
             }
         }
         callback = cb
@@ -82,6 +86,8 @@ class GnssAcquisitionManager(context: Context) {
     }
 
     fun stop() {
+        currentLocationToken?.cancel()
+        currentLocationToken = null
         callback?.let { client.removeLocationUpdates(it) }
         callback = null
     }

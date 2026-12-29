@@ -67,31 +67,43 @@ class BleMeshRouter(private val context: Context) {
     }
 
     fun startMeshAdvertising(payloadData: String) {
+        if (isRouting) return
         Log.d(TAG, "Starting BLE Mesh Advertising. Payload: $payloadData")
         isRouting = true
 
-        val advertisingOptions = AdvertisingOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build()
-        connectionsClient.startAdvertising(
-            "SurvivorNode", SERVICE_ID, connectionLifecycleCallback, advertisingOptions
-        ).addOnSuccessListener {
-            Log.d(TAG, "[BLE MESH] Advertising started (P2P_CLUSTER).")
-        }.addOnFailureListener { e ->
-            Log.e(TAG, "[BLE MESH] Advertising failed", e)
-        }
+        try {
+            val advertisingOptions = AdvertisingOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build()
+            connectionsClient.startAdvertising(
+                "SurvivorNode", SERVICE_ID, connectionLifecycleCallback, advertisingOptions
+            ).addOnSuccessListener {
+                Log.d(TAG, "[BLE MESH] Advertising started (P2P_CLUSTER).")
+            }.addOnFailureListener { e ->
+                Log.w(TAG, "[BLE MESH] Advertising unavailable: ${e.message}")
+            }
 
-        val discoveryOptions = DiscoveryOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build()
-        connectionsClient.startDiscovery(
-            SERVICE_ID, endpointDiscoveryCallback, discoveryOptions
-        ).addOnSuccessListener {
-            Log.d(TAG, "[BLE MESH] Discovery started.")
+            val discoveryOptions = DiscoveryOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build()
+            connectionsClient.startDiscovery(
+                SERVICE_ID, endpointDiscoveryCallback, discoveryOptions
+            ).addOnSuccessListener {
+                Log.d(TAG, "[BLE MESH] Discovery started.")
+            }.addOnFailureListener { e ->
+                Log.w(TAG, "[BLE MESH] Discovery unavailable: ${e.message}")
+            }
+        } catch (e: Exception) {
+            isRouting = false
+            Log.w(TAG, "[BLE MESH] Skipping mesh startup: ${e.message}")
         }
     }
 
     fun stopMesh() {
         isRouting = false
-        connectionsClient.stopAdvertising()
-        connectionsClient.stopDiscovery()
-        connectionsClient.stopAllEndpoints()
+        try {
+            connectionsClient.stopAdvertising()
+            connectionsClient.stopDiscovery()
+            connectionsClient.stopAllEndpoints()
+        } catch (_: Exception) {
+            // Ignore when Nearby Connections was never started or BT is off
+        }
         Log.d(TAG, "BLE Mesh stopped.")
     }
 }

@@ -65,17 +65,24 @@ class CryptoSigner(context: Context) {
 
     private fun ecAliasForEpoch(epoch: Long): String = "$KEY_ALIAS_PREFIX$epoch"
 
-    fun hasEnrolledKey(deviceId: String, epoch: Long): Boolean {
+    fun hasEnrolledKey(deviceId: String, epoch: Long, gatewayScope: String = "default"): Boolean {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val alias = ecAliasForEpoch(epoch)
         val hasEc = keyStore.containsAlias(alias)
         val hasPqc = prefs.contains("pqc_priv_$epoch") && prefs.contains("pqc_pub_$epoch")
-        val enrolledFor = prefs.getString("enrolled_device_$epoch", null)
+        val enrolledFor = prefs.getString("enrolled_device_${gatewayScope}_$epoch", null)
         return hasEc && hasPqc && enrolledFor == deviceId
     }
 
-    fun markEnrolled(deviceId: String, epoch: Long) {
-        prefs.edit().putString("enrolled_device_$epoch", deviceId).apply()
+    fun markEnrolled(deviceId: String, epoch: Long, gatewayScope: String = "default") {
+        prefs.edit().putString("enrolled_device_${gatewayScope}_$epoch", deviceId).apply()
+    }
+
+    fun clearEnrolled(deviceId: String, epoch: Long, gatewayScope: String = "default") {
+        val key = "enrolled_device_${gatewayScope}_$epoch"
+        if (prefs.getString(key, null) == deviceId) {
+            prefs.edit().remove(key).apply()
+        }
     }
 
     /**

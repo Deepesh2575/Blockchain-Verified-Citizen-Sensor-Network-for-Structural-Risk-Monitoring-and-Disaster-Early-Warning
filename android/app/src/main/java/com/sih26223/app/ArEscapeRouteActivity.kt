@@ -1,12 +1,17 @@
 package com.sih26223.app
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import io.github.sceneview.ar.ARSceneView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -15,6 +20,7 @@ class ArEscapeRouteActivity : AppCompatActivity() {
     private lateinit var sceneView: ARSceneView
     private lateinit var tvArStatus: TextView
     private lateinit var btnExitAr: Button
+    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -28,8 +34,15 @@ class ArEscapeRouteActivity : AppCompatActivity() {
             finish()
         }
 
+        val hasCamera = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!hasCamera) {
+            tvArStatus.text = "Camera permission required for AR Escape Pathfinder."
+            return
+        }
+
         // Simulate GenAI Vision analyzing the AR Camera Feed for structural hazards
-        CoroutineScope(Dispatchers.Main).launch {
+        activityScope.launch {
             tvArStatus.text = "Initializing GenAI Vision Engine..."
             delay(1500)
             tvArStatus.text = "Scanning physical structure geometry..."
@@ -55,5 +68,10 @@ class ArEscapeRouteActivity : AppCompatActivity() {
             // 2. Send to Gemini Vision API: "Identify structural hazards in this rubble."
             // 3. Parse JSON response and anchor 3D warning nodes (e.g., sceneView.addChild(ModelNode(modelInstance = ...)))
         }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        activityScope.cancel()
     }
 }

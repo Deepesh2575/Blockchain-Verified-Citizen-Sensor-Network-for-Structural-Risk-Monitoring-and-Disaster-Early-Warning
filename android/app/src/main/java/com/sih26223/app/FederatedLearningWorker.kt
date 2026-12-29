@@ -4,7 +4,6 @@ import android.content.Context
 import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import com.sih26223.sensing.BuildConfig
 import com.sih26223.sensing.crypto.CanonicalJson
 import com.sih26223.sensing.crypto.CryptoSigner
 import com.sih26223.sensing.network.GatewaySyncManager
@@ -59,10 +58,11 @@ class FederatedLearningWorker(appContext: Context, workerParams: WorkerParameter
         }
 
         // Download latest global head weights & round number
+        val isHttps = baseUrl.startsWith("https://")
         val modelJson = try {
             val conn = (URL("$baseUrl/api/download-model").openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 5000
+                connectTimeout = if (isHttps) 15000 else 5000
+                readTimeout = if (isHttps) 20000 else 5000
             }
             conn.inputStream.bufferedReader().use { JSONObject(it.readText()) }
         } catch (e: Exception) {
@@ -140,8 +140,8 @@ class FederatedLearningWorker(appContext: Context, workerParams: WorkerParameter
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 doOutput = true
-                connectTimeout = 5000
-                readTimeout = 5000
+                connectTimeout = if (isHttps) 15000 else 5000
+                readTimeout = if (isHttps) 20000 else 5000
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(uploadJson.toString()) }
             conn.responseCode

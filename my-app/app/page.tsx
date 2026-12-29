@@ -15,17 +15,14 @@ import {
   RefreshCw,
   Maximize,
   Clock,
-  FileText,
   CheckCircle2,
   LocateFixed,
   Lock,
   Coins,
   Mic,
   MicOff,
-  Send,
   Cpu,
   Navigation,
-  Eye,
   Download,
   Sparkles,
   Layers,
@@ -34,7 +31,6 @@ import {
   X,
   ExternalLink
 } from "lucide-react";
-import Map, { Marker } from "react-map-gl/maplibre";
 import type { StyleSpecification } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { Canvas, useFrame } from "@react-three/fiber";
@@ -58,6 +54,19 @@ import { DEFAULT_LAYERS, type DeviceSession, type LayerId } from "@/lib/command/
 import { CARTO_DARK_STYLE_URL, OFFLINE_DARK_MAP_STYLE } from "@/lib/command/mapStyle";
 
 const emptySubscribe = () => () => {};
+
+interface SpeechRecognitionLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onstart: (() => void) | null;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+}
+
+type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
 function useIsHydrated() {
   return useSyncExternalStore(
     emptySubscribe,
@@ -384,7 +393,10 @@ export default function DisasterCommandCenter() {
   const [gatewayInputUrl, setGatewayInputUrl] = useState<string>("");
 
   useEffect(() => {
-    setGatewayInputUrl(gatewayOrigin());
+    const timeoutId = window.setTimeout(() => {
+      setGatewayInputUrl(gatewayOrigin());
+    }, 0);
+    return () => window.clearTimeout(timeoutId);
   }, []);
 
   const loadSessions = async () => {
@@ -452,16 +464,21 @@ export default function DisasterCommandCenter() {
       }
     };
     fetchEvents();
-    loadMerkleBatches();
-    loadIncentiveState();
-    loadSessions();
+    const initialTimeoutId = window.setTimeout(() => {
+      loadMerkleBatches();
+      loadIncentiveState();
+      loadSessions();
+    }, 0);
     const interval = setInterval(() => {
       fetchEvents();
       loadMerkleBatches();
       loadIncentiveState();
       loadSessions();
     }, 2500);
-    return () => clearInterval(interval);
+    return () => {
+      window.clearTimeout(initialTimeoutId);
+      clearInterval(interval);
+    };
   }, []);
 
   // Voice Toast Timer
@@ -512,7 +529,11 @@ export default function DisasterCommandCenter() {
       return;
     }
 
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    const speechWindow = window as typeof window & {
+      SpeechRecognition?: SpeechRecognitionConstructor;
+      webkitSpeechRecognition?: SpeechRecognitionConstructor;
+    };
+    const SpeechRecognition = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition;
     if (!SpeechRecognition) {
       setVoiceToast("Speech Recognition API not supported in this browser. Please use Chrome/Edge.");
       return;
@@ -529,7 +550,7 @@ export default function DisasterCommandCenter() {
         setVoiceToast("🎙️ Listening for vocal commands (e.g. 'Show Tactical Map', 'Open Digital Twin')...");
       };
 
-      recognition.onresult = (event: any) => {
+      recognition.onresult = (event) => {
         const command = event.results[0][0].transcript.toLowerCase();
         console.log("[Vocal AI Command]:", command);
 
@@ -568,7 +589,7 @@ export default function DisasterCommandCenter() {
         }
       };
 
-      recognition.onerror = (e: any) => {
+      recognition.onerror = (e) => {
         console.error("Speech Error:", e);
         setIsListening(false);
       };
@@ -578,7 +599,7 @@ export default function DisasterCommandCenter() {
       };
 
       recognition.start();
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error(err);
       setIsListening(false);
     }

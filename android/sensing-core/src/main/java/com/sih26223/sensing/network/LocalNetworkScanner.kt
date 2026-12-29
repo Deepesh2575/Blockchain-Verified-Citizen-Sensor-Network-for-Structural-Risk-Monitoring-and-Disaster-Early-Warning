@@ -5,6 +5,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.util.Log
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 class LocalNetworkScanner(context: Context) {
     private val nsdManager: NsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
@@ -18,13 +19,14 @@ class LocalNetworkScanner(context: Context) {
         "_ipp._tcp"         // Printers
     )
     
-    private val discoveryListeners = mutableListOf<NsdManager.DiscoveryListener>()
+    private val discoveryListeners = CopyOnWriteArrayList<NsdManager.DiscoveryListener>()
 
     companion object {
         private const val TAG = "LocalNetworkScanner"
     }
 
     fun startScanning() {
+        stopScanning()
         Log.i(TAG, "Starting continuous local network discovery (mDNS)...")
         serviceTypes.forEach { serviceType ->
             val listener = object : NsdManager.DiscoveryListener {
@@ -50,18 +52,27 @@ class LocalNetworkScanner(context: Context) {
 
                 override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
                     Log.e(TAG, "Discovery failed: Error code:$errorCode")
-                    nsdManager.stopServiceDiscovery(this)
+                    try {
+                        nsdManager.stopServiceDiscovery(this)
+                    } catch (_: Exception) {
+                        // Listener may not be registered if start failed immediately
+                    }
                 }
 
                 override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
-                    Log.e(TAG, "Discovery failed: Error code:$errorCode")
-                    nsdManager.stopServiceDiscovery(this)
+                    Log.e(TAG, "Discovery stop failed: Error code:$errorCode")
+                    try {
+                        nsdManager.stopServiceDiscovery(this)
+                    } catch (_: Exception) {
+                        // Ignore already-unregistered listener
+                    }
                 }
             }
             discoveryListeners.add(listener)
             try {
                 nsdManager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener)
             } catch (e: Exception) {
+                discoveryListeners.remove(listener)
                 Log.e(TAG, "Failed to start discovery for $serviceType: ${e.message}")
             }
         }
