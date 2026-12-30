@@ -378,7 +378,7 @@ export default function DisasterCommandCenter() {
     }));
   }, [liveEvents]);
 
-  const { state: commandState, connected: gatewayConnected } = useCommandFeed(verifiedEventsNormalized);
+  const { state: commandState, connected: gatewayConnected, transport: gatewayTransport, authError: gatewayAuthError } = useCommandFeed(verifiedEventsNormalized);
   const livePhones = commandState.phones || [];
   const phoneTrails = commandState.trails || {};
   const fleetSummary = commandState.fleetSummary;
@@ -446,40 +446,48 @@ export default function DisasterCommandCenter() {
   // Check for Cyber-Physical SCADA Tamper using server hypothesis test (never flag 0.8 Hz natural quakes)
   const cyberThreatEvent = liveEvents.find(evt => evt.twinAssessment?.tamperDetected === true);
 
-  // Polling Gateway Events
+  // Polling Gateway Secondary Telemetry (skip when hidden or overlapping; less frequent while live WS is open)
   useEffect(() => {
-    const fetchEvents = async () => {
+    let cancelled = false;
+    let inFlight = false;
+
+    const refreshAll = async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
       try {
         const res = await fetch(`${gatewayOrigin()}/api/events`, {
           headers: gatewayAuthHeaders(),
         });
         if (res.ok) {
           const data = await res.json();
-          if (Array.isArray(data)) {
+          if (!cancelled && Array.isArray(data)) {
             setLiveEvents(data.slice().reverse().slice(0, 50));
           }
         }
+        await Promise.all([loadMerkleBatches(), loadIncentiveState(), loadSessions()]);
       } catch {
         // Gateway offline or initializing
+      } finally {
+        inFlight = false;
       }
     };
-    fetchEvents();
+
     const initialTimeoutId = window.setTimeout(() => {
-      loadMerkleBatches();
-      loadIncentiveState();
-      loadSessions();
+      void refreshAll();
     }, 0);
-    const interval = setInterval(() => {
-      fetchEvents();
-      loadMerkleBatches();
-      loadIncentiveState();
-      loadSessions();
-    }, 2500);
+
+    const intervalMs = gatewayConnected && gatewayTransport === "socket" ? 8000 : 4000;
+    const interval = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      void refreshAll();
+    }, intervalMs);
+
     return () => {
+      cancelled = true;
       window.clearTimeout(initialTimeoutId);
       clearInterval(interval);
     };
-  }, []);
+  }, [gatewayConnected, gatewayTransport]);
 
   // Voice Toast Timer
   useEffect(() => {
@@ -489,9 +497,9 @@ export default function DisasterCommandCenter() {
     }
   }, [voiceToast]);
 
-  // Load Carto Dark Matter basemap with silent fallback to offline tactical grid
+  // Preload Carto Dark Matter basemap once on mount so NETWORK tab switches cleanly without MapLibre style diff warnings
   useEffect(() => {
-    if (activeTab !== "NETWORK" || cartoAttemptedRef.current) return;
+    if (cartoAttemptedRef.current) return;
 
     let unmounted = false;
     const controller = new AbortController();
@@ -520,7 +528,7 @@ export default function DisasterCommandCenter() {
       window.clearTimeout(timeoutId);
       controller.abort();
     };
-  }, [activeTab]);
+  }, []);
 
   // Voice Recognition Handler
   const toggleVoiceControl = () => {
@@ -778,8 +786,8 @@ export default function DisasterCommandCenter() {
             <div className="hidden lg:flex items-center gap-4 border-l border-slate-800 pl-4 text-xs font-mono">
               <div>
                 <span className="text-slate-500">GATEWAY: </span>
-                <span className={gatewayConnected ? "text-green-400 font-bold" : "text-amber-400"}>
-                  {gatewayConnected ? "LIVE WS" : "POLLING"}
+                <span className={gatewayAuthError ? "text-red-400 font-bold" : gatewayConnected ? "text-green-400 font-bold" : "text-amber-400"}>
+                  {gatewayAuthError ? "AUTH ERR" : gatewayConnected ? (gatewayTransport === "socket" ? "LIVE WS" : "POLLING") : "CONNECTING"}
                 </span>
               </div>
               <div className="text-slate-400">
@@ -1705,8 +1713,7 @@ export default function DisasterCommandCenter() {
         {/* ------------------------------------------------------------- */}
         {activeTab === "AR VIEW" && (
           <div className="flex-1 relative overflow-hidden bg-black select-none">
-            <div className="absolute inset-0 bg-gradient-to-b from-[#1e293b] to-[#040914] z-0 opacity-50"></div>
-            <div className="absolute inset-0 bg-[url('https://images.unsplash.com/photo-1449844908441-8829872d2607?auto=format&fit=crop&q=80')] bg-cover bg-center mix-blend-overlay opacity-30 pointer-events-none"></div>
+            <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_20%,rgba(0,229,255,0.14),rgba(4,9,20,0.95)_70%)] z-0"></div>
 
             <div className="absolute inset-0 z-10 p-8 flex flex-col justify-between pointer-events-none">
               <div className="flex justify-between items-start">
@@ -1945,34 +1952,52 @@ export default function DisasterCommandCenter() {
                 </button>
               </div>
               <div className="p-6 space-y-4">
-                <div className="p-3 bg-slate-900/80 border border-slate-800 rounded space-y-1.5">
-                  <div className="text-cyan-400 font-bold">1. NATIVE ANDROID APP (SIH 2026 SENSOR)</div>
-                  <div className="text-slate-300">Tap <span className="text-white font-bold">SERVER</span> in the Android app and enter:</div>
-                  {(networkInfo?.gatewayUrls?.length ? networkInfo.gatewayUrls : [gatewayOrigin()]).map((url) => (
-                    <div key={url} className="bg-black/60 px-3 py-2 rounded text-emerald-400 font-bold select-all">
-                      {url}
-                    </div>
-                  ))}
-                  <div className="text-[10px] text-slate-400">Emulator: http://10.0.2.2:4000 · USB ADB: http://127.0.0.1:4000</div>
-                </div>
+                {(() => {
+                  const isLocalHost =
+                    typeof window !== "undefined" &&
+                    /^(localhost|127\.0\.0\.1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(window.location.hostname);
+                  const gwUrls = isLocalHost && networkInfo?.gatewayUrls?.length
+                    ? Array.from(new Set([gatewayOrigin(), ...networkInfo.gatewayUrls]))
+                    : [gatewayOrigin()];
+                  const currentMobileUrl =
+                    typeof window !== "undefined" ? `${window.location.origin}/mobile` : "/mobile";
+                  const mobileUrls = isLocalHost && networkInfo?.mobileWebUrls?.length
+                    ? Array.from(new Set([currentMobileUrl, ...networkInfo.mobileWebUrls]))
+                    : [currentMobileUrl];
 
-                <div className="p-3 bg-slate-900/80 border border-slate-800 rounded space-y-1.5">
-                  <div className="text-cyan-400 font-bold">2. INSTANT MOBILE BROWSER SENSOR (ANY PHONE)</div>
-                  <div className="text-slate-300">Open this URL on 2nd / 3rd phones on the same Wi-Fi:</div>
-                  {(networkInfo?.mobileWebUrls?.length ? networkInfo.mobileWebUrls : ["http://localhost:3000/mobile"]).map((url) => (
-                    <div key={url} className="flex items-center justify-between bg-black/60 px-3 py-2 rounded">
-                      <span className="text-cyan-300 font-bold select-all">{url}</span>
-                      <a
-                        href="/mobile"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-emerald-400 underline flex items-center gap-1"
-                      >
-                        Open <ExternalLink className="w-3 h-3" />
-                      </a>
-                    </div>
-                  ))}
-                </div>
+                  return (
+                    <>
+                      <div className="p-3 bg-slate-900/80 border border-slate-800 rounded space-y-1.5">
+                        <div className="text-cyan-400 font-bold">1. NATIVE ANDROID APP (SIH 2026 SENSOR)</div>
+                        <div className="text-slate-300">Tap <span className="text-white font-bold">SERVER</span> in the Android app and enter:</div>
+                        {gwUrls.map((url) => (
+                          <div key={url} className="bg-black/60 px-3 py-2 rounded text-emerald-400 font-bold select-all">
+                            {url}
+                          </div>
+                        ))}
+                        <div className="text-[10px] text-slate-400">Emulator: http://10.0.2.2:4000 · USB ADB: http://127.0.0.1:4000</div>
+                      </div>
+
+                      <div className="p-3 bg-slate-900/80 border border-slate-800 rounded space-y-1.5">
+                        <div className="text-cyan-400 font-bold">2. INSTANT MOBILE BROWSER SENSOR (ANY PHONE)</div>
+                        <div className="text-slate-300">Open this URL on any phone:</div>
+                        {mobileUrls.map((url) => (
+                          <div key={url} className="flex items-center justify-between bg-black/60 px-3 py-2 rounded">
+                            <span className="text-cyan-300 font-bold select-all truncate mr-2">{url}</span>
+                            <a
+                              href="/mobile"
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-emerald-400 underline flex items-center gap-1 shrink-0"
+                            >
+                              Open <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  );
+                })()}
 
                 <div className="flex justify-end gap-2 pt-2">
                   <button

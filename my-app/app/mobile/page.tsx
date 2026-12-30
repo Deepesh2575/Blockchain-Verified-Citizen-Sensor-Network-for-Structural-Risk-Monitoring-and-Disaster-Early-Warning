@@ -209,7 +209,8 @@ export default function MobileSensorCompanion() {
   };
 
   return (
-    <div className="min-h-screen bg-[#040914] text-slate-200 p-4 font-mono flex flex-col gap-4 max-w-md mx-auto">
+    <div className="h-screen w-full overflow-y-auto bg-[#040914] text-slate-200">
+      <div className="min-h-full p-4 font-mono flex flex-col gap-4 max-w-md mx-auto">
       <div className="flex items-center justify-between border-b border-slate-800 pb-3">
         <div className="flex items-center gap-2">
           <Shield className="w-6 h-6 text-cyan-400" />
@@ -303,6 +304,7 @@ export default function MobileSensorCompanion() {
         {logs.map((l, i) => (
           <div key={i}>{l}</div>
         ))}
+      </div>
       </div>
     </div>
   );

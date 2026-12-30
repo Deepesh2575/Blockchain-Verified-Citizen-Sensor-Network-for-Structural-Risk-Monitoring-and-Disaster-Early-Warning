@@ -168,7 +168,7 @@ export default function MultiPhoneTracker({
               GLOBAL MAP &amp; LIVE FLEET TRACE
             </span>
             <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-mono">
-              {(fleetSummary?.connectedDevices ?? phones.length).toLocaleString()} CONNECTED
+              {(fleetSummary?.connectedDevices ?? phones.length).toLocaleString()} CONNECTED ({phones.length} TRACKED)
             </span>
             {clusters.length > 0 && (
               <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-mono">
