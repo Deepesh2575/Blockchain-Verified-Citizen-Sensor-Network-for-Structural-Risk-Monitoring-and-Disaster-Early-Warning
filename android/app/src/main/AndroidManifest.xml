@@ -50,6 +50,10 @@
             android:exported="false"
             android:foregroundServiceType="location|dataSync" />
 
+        <receiver
+            android:name=".SensingStopReceiver"
+            android:exported="false" />
+
         <service
             android:name=".WearableMessageListenerService"
             android:exported="true">

@@ -68,8 +68,8 @@ class MainActivity : AppCompatActivity() {
             SensingRuntime.checkGatewayHealth()
         }
 
-        // Auto-activate all sensing, mesh, telemetry, and FL features on app launch
-        if (!SensingRuntime.isSensing.value) {
+        // Auto-activate all sensing, mesh, telemetry, and FL features on fresh launch
+        if (savedInstanceState == null && !SensingRuntime.isSensing.value) {
             SensingForegroundService.start(this)
         }
     }
@@ -206,6 +206,7 @@ class MainActivity : AppCompatActivity() {
                     binding.tvValMag.text = "0.00 m/s²"
                     binding.tvStaLtaVal.text = "0.00x"
                     binding.tvDominantFreq.text = "0.00 Hz"
+                    binding.tvGpsCoords.text = "GPS: Standby (Sensing Stopped)"
                 }
             }
         }

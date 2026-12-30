@@ -116,6 +116,8 @@ object SensingRuntime {
     @Volatile
     private var lastProfiledBlePerm: Boolean? = null
 
+    private val sessionGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+
     @Volatile
     var latestFeatures: OrientationInvariantFeatures? = null
         private set
@@ -210,6 +212,7 @@ object SensingRuntime {
 
         _isSensing.value = true
         _statusText.value = "PROFILING..."
+        val myGen = sessionGeneration.incrementAndGet()
         schedulePeriodicFederatedLearning(appContext)
 
         startJob?.cancel()
@@ -220,7 +223,7 @@ object SensingRuntime {
                 lastProfiledLocPerm = hasLoc
                 lastProfiledBlePerm = hasBle
                 val report = sensingLayer.profileDevice(hasLocationPermission = hasLoc)
-                if (!_isSensing.value) return@launch
+                if (!_isSensing.value || myGen != sessionGeneration.get()) return@launch
 
                 val accelHz = sensingLayer.currentProfile()?.accelHz?.toInt() ?: 50
                 _statusText.value = "LISTENING (${accelHz}Hz · ${report.tier.name})"
@@ -232,16 +235,20 @@ object SensingRuntime {
 
                 val sid = currentSessionId ?: UUID.randomUUID().toString().also { currentSessionId = it }
                 launch(Dispatchers.IO) {
-                    gatewaySyncManager.startSession(sid, deviceModelName, deviceModelName)
+                    if (myGen == sessionGeneration.get()) {
+                        gatewaySyncManager.startSession(sid, deviceModelName, deviceModelName)
+                    }
                 }
 
-                startRuntimeLoops()
+                startRuntimeLoops(myGen)
                 appendLog("All features activated (Edge AI + GNSS + mDNS + BLE Mesh + Cloud Sync + FL)")
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to start sensing runtime: ${e.message}", e)
-                appendLog("Startup warning: ${e.message}")
-                _isSensing.value = false
-                _statusText.value = "OFFLINE"
+                if (myGen == sessionGeneration.get()) {
+                    Log.e(TAG, "Failed to start sensing runtime: ${e.message}", e)
+                    appendLog("Startup warning: ${e.message}")
+                    _isSensing.value = false
+                    _statusText.value = "OFFLINE"
+                }
             }
         }
     }
@@ -283,7 +290,7 @@ object SensingRuntime {
         bleMeshRouter.startMeshAdvertising("NODE|ACTIVE|$shortTag")
     }
 
-    private fun startRuntimeLoops() {
+    private fun startRuntimeLoops(myGen: Long) {
         stopRuntimeLoops()
 
         sampleTrackerJob = scope.launch {
@@ -343,7 +350,7 @@ object SensingRuntime {
 
         telemetryJob = scope.launch(Dispatchers.IO) {
             var errorBackoffMs = 2000L
-            while (isActive && _isSensing.value) {
+            while (isActive && _isSensing.value && myGen == sessionGeneration.get()) {
                 val f = latestFeatures
                 val lat = f?.latitude ?: 28.6139
                 val lon = f?.longitude ?: 77.2090
@@ -377,6 +384,8 @@ object SensingRuntime {
                     aiAnomalyScore = score,
                     peersCount = peers
                 )
+
+                if (!isActive || !_isSensing.value || myGen != sessionGeneration.get()) break
 
                 if (res.ok) {
                     _gatewayConnected.value = true
@@ -473,6 +482,7 @@ object SensingRuntime {
 
     fun stopAllFeatures(userRequested: Boolean = true) {
         if (!initialized) return
+        sessionGeneration.incrementAndGet()
         manuallyStopped = userRequested
         _isSensing.value = false
         startJob?.cancel()
@@ -481,6 +491,11 @@ object SensingRuntime {
         sensingLayer.stop()
         localNetworkScanner.stopScanning()
         bleMeshRouter.stopMesh()
+        try {
+            WorkManager.getInstance(appContext).cancelUniqueWork(PERIODIC_FL_WORK_NAME)
+        } catch (_: Exception) {
+            // Ignore WorkManager cancellation error
+        }
 
         currentSessionId?.let { sid ->
             currentSessionId = null
@@ -488,6 +503,7 @@ object SensingRuntime {
         }
 
         _statusText.value = "OFFLINE"
+        _gatewayStateText.value = if (_gatewayConnected.value == true) "GATEWAY: CONNECTED (IDLE)" else "GATEWAY: IDLE"
         appendLog("Stopped always-on sensing runtime.")
     }
 

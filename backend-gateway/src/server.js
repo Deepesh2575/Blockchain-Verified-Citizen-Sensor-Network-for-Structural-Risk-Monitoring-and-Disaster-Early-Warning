@@ -1117,6 +1117,9 @@ function createGatewayApp(options = {}) {
             return res.status(400).json({ error: 'MISSING_SESSION_ID' });
         }
         const ended = store.endSession(sessionId, nowFn());
+        if (ended) {
+            scheduleDeltaBroadcast(true);
+        }
         return res.json({ ended, sessionId });
     });
 

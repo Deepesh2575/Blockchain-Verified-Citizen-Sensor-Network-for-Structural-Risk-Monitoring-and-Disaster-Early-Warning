@@ -52,13 +52,15 @@ class SensingForegroundService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, SensingForegroundService::class.java).setAction(ACTION_STOP)
-            context.startService(intent)
+            SensingRuntime.stopAllFeatures(userRequested = true)
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(NOTIFICATION_ID)
+            context.stopService(Intent(context, SensingForegroundService::class.java))
         }
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var observerStarted = false
+    private var observerJob: kotlinx.coroutines.Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -112,10 +114,9 @@ class SensingForegroundService : Service() {
     }
 
     private fun observeStatusForNotification() {
-        if (observerStarted) return
-        observerStarted = true
+        if (observerJob?.isActive == true) return
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        serviceScope.launch {
+        observerJob = serviceScope.launch {
             combine(SensingRuntime.statusText, SensingRuntime.gatewayStateText) { status, gw ->
                 "$status · $gw"
             }.collect { summary ->
@@ -149,10 +150,10 @@ class SensingForegroundService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val stopIntent = PendingIntent.getService(
+        val stopIntent = PendingIntent.getBroadcast(
             this,
             1,
-            Intent(this, SensingForegroundService::class.java).setAction(ACTION_STOP),
+            Intent(this, SensingStopReceiver::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -168,6 +169,9 @@ class SensingForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        observerJob?.cancel()
+        observerJob = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
         serviceScope.cancel()
         super.onDestroy()
     }
